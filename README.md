@@ -32,7 +32,7 @@ With several files the one that fits the region of the game is taken.
 
 ## The menu
 
-The **PS / Home button**, **Select + Start** held for a moment, or F12 on a keyboard. Everything can be done with the controller:
+The **PS / Home button**, **Select + Start** held for a moment, or Esc / F12 on a keyboard. Everything can be done with the controller:
 cross chooses, circle goes back, L1 / R1 change the area. The menu is in English or German (System, *Language*).
 
 - saved states with a picture, ten for each game; a memory card for each game or one for all
