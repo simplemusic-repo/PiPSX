@@ -128,6 +128,26 @@ void PadsUpdate (CDeviceNameService &rNames)
 			if (S.nhats && S.hats[0] >= 0 && S.hats[0] < 8) nBits |= Hat[S.hats[0]];
 		}
 		int x = Scale (S, 0), y = Scale (S, 1);
+		// Many adapters give the directions of a controller without sticks (or with its
+		// Analog light off) as a stick that is only ever in the middle or at an end. Games
+		// without support for sticks would not notice them: then it is the cross.
+		static bool s_bStick[8];
+		if (!(p && p->GetProperties () & GamePadPropertyIsKnown))
+		{
+			bool bMiddle = true;
+			for (int a = 0; a < 4 && a < S.naxes; a++)
+			{
+				int v = Scale (S, a);
+				if (v > -32000 && v < 32000 && (v < -1500 || v > 1500)) s_bStick[k] = true;	// somewhere between
+				if (v < -1500 || v > 1500) bMiddle = false;
+			}
+			if (bMiddle && s_bStick[k] && !(nBits & (PAD_LEFT | PAD_RIGHT | PAD_UP | PAD_DOWN)) && S.axes[0].value == 0x80 && S.axes[1].value == 0x80) s_bStick[k] = false;
+			if (!s_bStick[k])
+			{
+				nBits |= (x < -16000 ? PAD_LEFT : 0) | (x > 16000 ? PAD_RIGHT : 0) | (y < -16000 ? PAD_UP : 0) | (y > 16000 ? PAD_DOWN : 0);
+				x = y = 0;
+			}
+		}
 		u32 nSeen = nBits | (x < -16000 ? PAD_LEFT : 0) | (x > 16000 ? PAD_RIGHT : 0) | (y < -16000 ? PAD_UP : 0) | (y > 16000 ? PAD_DOWN : 0);
 		if (bThere && nSeen != s_nLast[k] && s_nLogged < 200)	// what PiPSX makes of the pad, for the log
 		{

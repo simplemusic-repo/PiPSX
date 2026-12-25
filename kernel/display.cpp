@@ -4,6 +4,8 @@
 #include "display.h"
 #include "../core/pipsx.h"
 #include "../core/menu.h"
+#include "../core/menufont.h"
+#include "../core/menu.h"
 #include "../core/hdmi.h"
 #include <circle/bcmpropertytags.h>
 #include <arm_neon.h>
@@ -23,7 +25,7 @@
 
 // pictures go from the PC to the screen over three buffers: one is written,
 // one is shown, the third holds the newest finished one
-struct TPicture { unsigned w, h; u32 Pixels[MAXW * MAXH]; };
+struct TPicture { unsigned w, h, lines; u32 Pixels[MAXW * MAXH]; };
 static TPicture *s_Picture[3];
 static unsigned s_nWrite = 0, s_nRead = 1;
 static volatile unsigned s_nReady = 2;		// bit 2: not shown yet
@@ -38,6 +40,7 @@ extern "C" void px_picture (const u32 *pPixels, unsigned nPitch, unsigned w, uns
 	if (h > MAXH) h = MAXH;
 	p->w = w;
 	p->h = h;
+	p->lines = px_lines;
 	for (unsigned y = 0; y < h; y++) memcpy (p->Pixels + y * w, pPixels + y * nPitch, w * 4);
 	s_nWrite = __atomic_exchange_n (&s_nReady, s_nWrite | 4, __ATOMIC_ACQ_REL) & 3;
 }
@@ -337,10 +340,11 @@ static void ScaleLine (u32 *pDest, const u32 *pSource, unsigned n)
 	}
 }
 
-static void MixLines (u32 *pDest, const u32 *a, const u32 *b, unsigned m, unsigned n)
+// nLight: 256 as it is; less: darker, between the lines of a tube
+static void MixLines (u32 *pDest, const u32 *a, const u32 *b, unsigned m, unsigned n, unsigned nLight)
 {
 	if (m == 0) b = a;
-	uint8x8_t ma = vdup_n_u8 (255 - m), mb = vdup_n_u8 (m);
+	uint8x8_t ma = vdup_n_u8 ((255 - m) * nLight >> 8), mb = vdup_n_u8 (m * nLight >> 8);
 	for (unsigned x = 0; x < n; x += 4)
 	{
 		uint8x16_t va = vreinterpretq_u8_u32 (vld1q_u32 (a + x)), vb = vreinterpretq_u8_u32 (vld1q_u32 (b + x));
@@ -351,13 +355,13 @@ static void MixLines (u32 *pDest, const u32 *a, const u32 *b, unsigned m, unsign
 }
 
 // place of output pixel i (of nOut) in nIn pixels: 24.8, with steep edges
-static void Place (unsigned i, unsigned nIn, unsigned nOut, unsigned *pLeft, unsigned *pMix)
+static void Place (unsigned i, unsigned nIn, unsigned nOut, unsigned *pLeft, unsigned *pMix, bool bSoft)
 {
 	int p = (int) (((2 * (u64) i + 1) * nIn * 256) / (2 * nOut)) - 128;
 	if (p < 0) p = 0;
 	unsigned nLeft = p >> 8;
 	int m = p & 255;
-	if (nOut > nIn) m = (m - 128) * (int) nOut / (int) nIn + 128;	// sharper the more it grows
+	if (nOut > nIn && !bSoft) m = (m - 128) * (int) nOut / (int) nIn + 128;	// sharper the more it grows
 	if (m < 0) m = 0;
 	if (m > 255) m = 255;
 	if (nLeft >= nIn - 1) { nLeft = nIn - 1; m = 0; }
@@ -365,18 +369,21 @@ static void Place (unsigned i, unsigned nIn, unsigned nOut, unsigned *pLeft, uns
 	*pMix = m;
 }
 
-void CDisplayPC::Draw (const u32 *pPixels, unsigned nPitch, unsigned w, unsigned h)
+void CDisplayPC::Draw (const u32 *pPixels, unsigned nPitch, unsigned w, unsigned h, unsigned nFilter, unsigned nLines)
 {
-	if (w != s_nMapW)
+	static bool s_bMapSoft;
+	const bool bSoft = nFilter != FILTER_SHARP;
+	if (w != s_nMapW || bSoft != s_bMapSoft)
 	{
 		for (unsigned x = 0; x < m_nPicWidth; x++)
 		{
 			unsigned l, m;
-			Place (x, w, m_nPicWidth, &l, &m);
+			Place (x, w, m_nPicWidth, &l, &m, bSoft);
 			s_Left[x] = l == w - 1 && w > 1 ? l - 1 : l;
 			s_Mix[x] = l == w - 1 && w > 1 ? 255 : m;
 		}
 		s_nMapW = w;
+		s_bMapSoft = bSoft;
 	}
 	if (m_nPages <= 2) WaitShown ();
 	m_nPage = (m_nPage + 1) % m_nPages;
@@ -398,11 +405,17 @@ void CDisplayPC::Draw (const u32 *pPixels, unsigned nPitch, unsigned w, unsigned
 	for (unsigned y = 0; y < m_nPicHeight; y++, pDest += nPitchOut)
 	{
 		unsigned l, m;
-		Place (y, h, m_nPicHeight, &l, &m);
+		Place (y, h, m_nPicHeight, &l, &m, bSoft);
+		unsigned nLight = 256;
+		if (nFilter == FILTER_TUBE && nLines && m_nPicHeight >= nLines * 5 / 2)	// dark between two lines of the console
+		{
+			int t = (int) ((2 * y + 1) * nLines * 256 / m_nPicHeight & 511) - 256;	// 0: the middle of a line
+			nLight = 256 - (t * t >> 9);
+		}
 		unsigned l2 = l + 1 < h ? l + 1 : l;
 		if (Have[l & 1] != (int) l) { ScaleLine (s_Line[l & 1], pPixels + l * nPitch, m_nPicWidth); Have[l & 1] = l; }
 		if (m && Have[l2 & 1] != (int) l2) { ScaleLine (s_Line[l2 & 1], pPixels + l2 * nPitch, m_nPicWidth); Have[l2 & 1] = l2; }
-		MixLines ((u32 *) pDest, s_Line[l & 1], s_Line[l2 & 1], m, m_nPicWidth);
+		MixLines ((u32 *) pDest, s_Line[l & 1], s_Line[l2 & 1], m, m_nPicWidth, nLight);
 	}
 	DrawCorner ((u8 *) (uintptr) m_pFrameBuffer->GetBuffer () + (size_t) m_nPage * m_nHeight * nPitchOut);
 	DataSyncBarrier ();
@@ -460,7 +473,7 @@ void CDisplayPC::Redraw (void)
 {
 	if (m_bHold) return;
 	const TPicture *p = s_Picture[s_nRead];
-	if (m_nShown && p->w && p->h) Draw (p->Pixels, p->w, p->w, p->h);
+	if (m_nShown && p->w && p->h) Draw (p->Pixels, p->w, p->w, p->h, m_nFilter, p->lines);
 }
 
 void CDisplayPC::Show (const u32 *pPixels, unsigned w, unsigned h) { m_bSplash = false; Draw (pPixels, w, w, h); }
@@ -479,7 +492,7 @@ void CDisplayPC::Update (void)
 		m_bSplash = false;
 	}
 	if (m_bHold) return;
-	if (p->w && p->h) Draw (p->Pixels, p->w, p->w, p->h);
+	if (p->w && p->h) Draw (p->Pixels, p->w, p->w, p->h, m_nFilter, p->lines);
 	t = CTimer::GetClockTicks () - t;
 	if (t > m_nMaxUs) m_nMaxUs = t;
 	m_nShown++;
@@ -492,20 +505,75 @@ void CDisplayPC::Update (void)
 asm (".section .rodata\n.balign 4\ns_Splash: .incbin \"" SPLASH_FILE "\"\n.previous");	// scripts/gen-splash.py
 extern "C" const u32 s_Splash[];
 
+static u32 *s_pSplash;				// the picture as it is
+static const u32 s_Dots[2] = { 0x3A4458, 0xFFC24A };
+
 void CDisplayPC::Splash (void)
 {
-	static u32 *s_pPixels;
-	if (!s_pPixels)
+	if (!s_pSplash)
 	{
-		s_pPixels = (u32 *) malloc (SPLASH_W * SPLASH_H * 4);
-		if (!s_pPixels) return;
+		s_pSplash = (u32 *) malloc (SPLASH_W * SPLASH_H * 4);
+		if (!s_pSplash) return;
 		const u8 *p = (const u8 *) (s_Splash + 256);
-		for (unsigned i = 0; i < SPLASH_W * SPLASH_H; i++) s_pPixels[i] = s_Splash[p[i]];
+		for (unsigned i = 0; i < SPLASH_W * SPLASH_H; i++) s_pSplash[i] = s_Splash[p[i]];
 	}
+	DrawSplash ();
+}
+
+// with its dots, the text and how far it is
+void CDisplayPC::DrawSplash (void)
+{
+	static u32 *s_pPixels;
+	if (!s_pPixels) s_pPixels = (u32 *) malloc (SPLASH_W * SPLASH_H * 4);
+	if (!s_pPixels || !s_pSplash) return;
+	memcpy (s_pPixels, s_pSplash, SPLASH_W * SPLASH_H * 4);
+	auto Box = [&] (unsigned x, unsigned y, unsigned w, unsigned h, u32 c) { for (unsigned j = y; j < y + h; j++) for (unsigned i = x; i < x + w; i++) s_pPixels[j * SPLASH_W + i] = c; };
+	for (unsigned i = 0; i < 3; i++) Box (459 + i * 18, 472, 6, 6, s_Dots[m_nBlink / 35 % 3 == i]);
+
+	char Text[sizeof m_Status];			// "copying, 40 %": the number becomes a bar
+	strcpy (Text, m_Status);
+	int nPercent = -1;
+	unsigned n = strlen (Text);
+	if (n && Text[n - 1] == '%')
+	{
+		while (n && (Text[n - 1] == '%' || Text[n - 1] == ' ')) n--;
+		unsigned nEnd = n;
+		while (n && Text[n - 1] >= '0' && Text[n - 1] <= '9') n--;
+		nPercent = 0;
+		for (unsigned i = n; i < nEnd; i++) nPercent = nPercent * 10 + Text[i] - '0';
+		while (n && (Text[n - 1] == ' ' || Text[n - 1] == ',')) n--;
+		Text[n] = 0;
+	}
+	const px_face &F = px_faces[1];
+	unsigned nWidth = 0;
+	for (const char *p = Text; *p; p++) nWidth += F.glyph[(u8) *p].advance;
+	int x = (SPLASH_W - (int) nWidth) / 2;
+	for (const char *p = Text; *p; p++)
+	{
+		const px_glyph &G = F.glyph[(u8) *p];
+		const u8 *d = F.data + G.at;
+		for (unsigned j = 0; j < G.h; j++)
+			for (unsigned i = 0; i < G.w; i++, d++)
+			{
+				int px = x + G.x + (int) i, py = 512 + G.y + (int) j;
+				if (!*d || px < 0 || px >= SPLASH_W || py < 0 || py >= SPLASH_H) continue;
+				u32 &c = s_pPixels[py * SPLASH_W + px], nResult = 0;
+				for (unsigned k = 0; k < 24; k += 8) nResult |= (((c >> k & 255) * (255 - *d) + (0xC9CBD6u >> k & 255) * *d) / 255) << k;
+				c = nResult;
+			}
+		x += G.advance;
+	}
+	if (nPercent >= 0)				// in the colours of the gem
+	{
+		static const u32 Colors[4] = { 0x5FBF98, 0x7FA0E6, 0xE79ED0, 0xE2606A };
+		if (nPercent > 100) nPercent = 100;
+		Box (320, 560, 320, 4, 0x3A4458);
+		for (int i = 0; i < 320 * nPercent / 100; i++) Box (320 + i, 560, 1, 4, Colors[i / 80]);
+	}
+
 	m_bSplash = false;				// no dots while the page changes
 	for (unsigned i = 0; i < m_nPages; i++) Draw (s_pPixels, SPLASH_W, SPLASH_W, SPLASH_H);
 	m_bSplash = true;
-	if (m_Status[0]) { char Text[sizeof m_Status]; strcpy (Text, m_Status); Status (Text); }
 }
 
 // a rectangle of the start picture, on all pages
@@ -527,23 +595,13 @@ void CDisplayPC::Blink (void)
 {
 	if (!m_bSplash || m_nBlink++ % 35) return;
 	for (unsigned i = 0; i < 3; i++)		// as drawn at 960 x 720: 428 + i * 44, 640, 16 x 16, at 40 % (scripts/gen-splash.py)
-		FillSplash (459 + i * 18, 472, 6, 6, m_nBlink / 35 % 3 == i ? 0xFFC24A : 0x3A4458);
+		FillSplash (459 + i * 18, 472, 6, 6, s_Dots[m_nBlink / 35 % 3 == i]);
 }
 
 void CDisplayPC::Status (const char *pText)
 {
-	strncpy (m_Status, pText, 60);
-	if (!m_bSplash) return;
-	const unsigned nColumns = 60;			// the whole line, so nothing old stays
-	unsigned n = strlen (m_Status), nFirst = (nColumns - n) / 2;
-	for (unsigned c = 0; c < nColumns; c++)
-	{
-		u8 ucChar = c >= nFirst && c < nFirst + n ? m_Status[c - nFirst] : ' ';
-		for (unsigned r = 0; r < 16; r++)
-			for (unsigned b = 0; b < 8; b++)
-				FillSplash ((SPLASH_W - nColumns * 8) / 2 + c * 8 + b, 500 + r, 1, 1,
-					    px_font[ucChar * 16 + r] & 0x80 >> b ? 0xA8B4CC : 0);
-	}
+	strncpy (m_Status, pText, sizeof m_Status - 1);
+	if (m_bSplash) DrawSplash ();
 }
 
 // 80 x 25 characters, Circle's 8x16 font (Latin-1), UTF-8 umlauts

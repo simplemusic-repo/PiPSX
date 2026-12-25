@@ -26,11 +26,11 @@
 
 static const px_options defaults = {
     .language = 1, .sound = SND_AUTO, .volume = 8, .shape = SHAPE_AUTO, .border = 0, .follow = 1, .bluetooth = 1,
-    .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0
+    .res = 1, .steady = 2, .texture = 1, .colors = 1, .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0
 };
 px_options options = {
     .language = 1, .sound = SND_AUTO, .volume = 8, .shape = SHAPE_AUTO, .border = 0, .follow = 1, .bluetooth = 1,
-    .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0
+    .res = 1, .steady = 2, .texture = 1, .colors = 1, .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0
 };
 
 /* ---------------- sys/pipsx.ini ---------------- */
@@ -39,7 +39,7 @@ static const struct { const char *name; int *v; int max; } ini[] = {
     { "language", &options.language, 1 }, { "showspeed", &options.speed, 1 }, { "output", &options.sound, SND_COUNT - 1 },
     { "volume", &options.volume, 10 }, { "shape", &options.shape, SHAPE_COUNT - 1 }, { "border", &options.border, 2 },
     { "follow", &options.follow, 1 }, { "bluetooth", &options.bluetooth, 1 }, { "gpiojoy", &options.gpiojoy, 2 },
-    { "hires", &options.hires, 1 }, { "dither", &options.dither, 1 }, { "skip", &options.skip, 1 }, { "smooth", &options.smooth, 2 },
+    { "resolution", &options.res, 3 }, { "steady", &options.steady, 2 }, { "textures", &options.texture, 2 }, { "colors", &options.colors, 1 }, { "filter", &options.filter, FILTER_COUNT - 1 }, { "dither", &options.dither, 1 }, { "skip", &options.skip, 1 }, { "smooth", &options.smooth, 2 },
     { "reverb", &options.reverb, 1 }, { "bootlogo", &options.bootlogo, 1 }, { "hle", &options.hle, 1 }, { "sharedcard", &options.sharedcard, 1 },
     { "padtype1", &options.padtype[0], PADTYPE_COUNT - 1 }, { "padtype2", &options.padtype[1], PADTYPE_COUNT - 1 }, { "swap", &options.swap, 1 }
 };
@@ -99,6 +99,17 @@ options_defaults(void)
     memcpy(o.mapname, options.mapname, sizeof o.mapname);
     memcpy(o.map, options.map, sizeof o.map);
     options = o;
+}
+
+/* the settings of the levels: resolution, steady, textures, colours */
+#define LEVELS 4
+static const signed char levels[LEVELS][4] = { { 0, 0, 0, 0 }, { 0, 2, 0, 1 }, { 1, 2, 1, 1 }, { 3, 2, 1, 1 } };
+static int
+level(void)
+{
+    for (int i = 0; i < LEVELS; i++)
+        if (options.res == levels[i][0] && options.steady == levels[i][1] && options.texture == levels[i][2] && options.colors == levels[i][3]) return i;
+    return -1;
 }
 
 /* ---------------- drawing ---------------- */
@@ -254,7 +265,7 @@ static uint64_t message_until;
 enum { A_GAME, A_GAMES, A_PICTURE, A_SOUND, A_PADS, A_CONSOLE, A_NET, A_SYSTEM, AREAS };
 
 enum { R_NONE, R_RESUME, R_SAVE, R_LOAD, R_DISC, R_RESET, R_STOP,
-       R_HIRES, R_DITHER, R_SKIP, R_FOLLOW, R_SHAPE, R_BORDER, R_SPEED,
+       R_LEVEL, R_RES, R_STEADY, R_TEXTURE, R_COLORS, R_FILTER, R_DITHER, R_SKIP, R_FOLLOW, R_SHAPE, R_BORDER, R_SPEED,
        R_OUT, R_PLAYS, R_VOLUME, R_SMOOTH, R_REVERB, R_TONE,
        R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, R_BTPAIRED, R_BTDEV,
        R_BIOS = R_BTDEV + 6, R_HLE, R_LOGO, R_CARD,
@@ -405,7 +416,7 @@ static void
 build(void)
 {
     static const int game[]  = { R_RESUME, R_SAVE, R_LOAD, R_DISC, R_RESET, R_STOP, 0 };
-    static const int pic[]   = { R_HIRES, R_DITHER, R_SKIP, R_FOLLOW, R_SHAPE, R_BORDER, R_SPEED, 0 };
+    static const int pic[]   = { R_LEVEL, R_RES, R_STEADY, R_TEXTURE, R_COLORS, R_DITHER, R_FILTER, R_SKIP, R_FOLLOW, R_SHAPE, R_BORDER, R_SPEED, 0 };
     static const int snd[]   = { R_OUT, R_PLAYS, R_VOLUME, R_SMOOTH, R_REVERB, R_TONE, 0 };
     static const int pad[]   = { R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, 0 };
     static const int con[]   = { R_BIOS, R_HLE, R_LOGO, R_CARD, 0 };
@@ -418,6 +429,7 @@ build(void)
     if (!all[area]) { if (at >= ngames) at = ngames ? ngames - 1 : 0; return; }
     for (const int *r = all[area]; *r; r++) {
         if (*r == R_DISC && psx_discs() < 2) continue;
+        if (*r == R_DITHER && options.colors) continue;         /* there is nothing to hide then */
         if ((*r == R_BTSTATE || *r == R_BTSCAN) && !options.bluetooth) continue;
         rows[nrows++] = *r;
     }
@@ -482,8 +494,13 @@ label(int r)
         case R_DISC:     return T("CD wechseln", "Change disc");
         case R_RESET:    return T("Neu starten", "Reset");
         case R_STOP:     return T("Spiel beenden", "End game");
-        case R_HIRES:    return T("Doppelte Auflösung", "Double resolution");
-        case R_DITHER:   return T("Farbraster der Konsole", "Console dithering");
+        case R_LEVEL:    return T("Verschönerung", "Improve the picture");
+        case R_RES:      return T("  Auflösung", "  resolution");
+        case R_STEADY:   return T("  Bild beruhigen", "  steady picture");
+        case R_TEXTURE:  return T("  Texturen glätten", "  smooth textures");
+        case R_COLORS:   return T("  Volle Farben", "  full colours");
+        case R_FILTER:   return T("Filter", "Filter");
+        case R_DITHER:   return T("  Farbraster der Konsole", "  console dithering");
         case R_SKIP:     return T("Bilder auslassen, wenn nötig", "Skip pictures if needed");
         case R_FOLLOW:   return T("Monitor folgt 50/60 Hz", "Monitor follows 50/60 Hz");
         case R_SHAPE:    return T("Form des Monitors", "Monitor shape");
@@ -556,7 +573,12 @@ value(int r, int *change)
 #define CH *change = 1; return
     switch (r) {
         case R_DISC:     snprintf(b, sizeof b, T("CD %d von %d", "disc %d of %d"), psx_disc() + 1, psx_discs()); CH b;
-        case R_HIRES:    CH onoff(options.hires);
+        case R_LEVEL:    CH level() < 0 ? T("Eigene", "Custom") : level() == 0 ? T("Aus", "Off") : level() == 1 ? T("Minimal", "Low") : level() == 2 ? T("Mittel", "Medium") : T("Hoch", "High");
+        case R_RES:      CH options.res == 0 ? T("wie die Konsole", "as the console") : options.res == 1 ? T("doppelt", "2 x") : options.res == 2 ? T("dreifach", "3 x") : T("vierfach", "4 x");
+        case R_STEADY:   CH options.steady == 0 ? onoff(0) : options.steady == 1 ? T("nur Zittern", "corners") : T("Zittern und Texturen", "corners and textures");
+        case R_TEXTURE:  CH options.texture == 0 ? onoff(0) : options.texture == 1 ? T("3D-Objekte", "3D objects") : T("alle", "all");
+        case R_COLORS:   CH onoff(options.colors);
+        case R_FILTER:   CH options.filter == FILTER_SHARP ? T("Scharf", "Sharp") : options.filter == FILTER_SOFT ? T("Weich", "Soft") : T("Röhre", "Tube");
         case R_DITHER:   CH onoff(options.dither);
         case R_SKIP:     CH onoff(options.skip);
         case R_FOLLOW:   CH onoff(options.follow);
@@ -674,7 +696,18 @@ act(int r, int d)
     dirty = 1;
     if (r >= R_BTDEV && r < R_BTDEV + 6) { if (!d) bt_pair(r - R_BTDEV); return; }
     switch (r) {
-        case R_HIRES:    options.hires ^= 1; break;
+        case R_LEVEL: {
+            int l = level();
+            l = l < 0 ? (s > 0 ? 1 : 0) : (l + s + LEVELS) % LEVELS;
+            options.res = levels[l][0]; options.steady = levels[l][1]; options.texture = levels[l][2]; options.colors = levels[l][3];
+            build();
+            break;
+        }
+        case R_RES:      options.res = (options.res + s + 4) % 4; break;
+        case R_STEADY:   options.steady = (options.steady + s + 3) % 3; break;
+        case R_TEXTURE:  options.texture = (options.texture + s + 3) % 3; break;
+        case R_COLORS:   options.colors ^= 1; build(); break;
+        case R_FILTER:   options.filter = (options.filter + s + FILTER_COUNT) % FILTER_COUNT; break;
         case R_DITHER:   options.dither ^= 1; break;
         case R_SKIP:     options.skip ^= 1; break;
         case R_FOLLOW:   options.follow ^= 1; break;

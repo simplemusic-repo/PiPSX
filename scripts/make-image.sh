@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the SD card image: a small FAT32 boot partition and the exFAT data partition
-# (DATA_MB, 600 MB), ready for games to be copied onto it on a computer.
+# (DATA_MB, 1 GB), ready for games to be copied onto it on a computer.
 # DATA_MB=0: without it; the Pi then makes one at the first start, over the whole card.
 # For tests: TESTGAMES="file file" puts games on it, TESTINI=file the settings.
 set -euo pipefail
@@ -10,7 +10,7 @@ OUT=$WORK/out; IMG=$OUT/$NAME.img; FW=$WORK/firmware
 K=$WORK/build/rpi4/kernel8-rpi4.img
 grep -qa "PiPSX v$VERSION" "$K" || { echo "$K is not v$VERSION: build it first" >&2; exit 1; }
 mkdir -p "$OUT"; rm -f "$IMG" "$IMG.zip"
-DATA_MB=${DATA_MB:-600}
+DATA_MB=${DATA_MB:-1024}
 truncate -s $((128 + DATA_MB))M "$IMG"
 if [[ $DATA_MB != 0 ]]; then
 	parted -s "$IMG" mklabel msdos mkpart primary fat32 1MiB 128MiB mkpart primary ntfs 128MiB 100% set 1 boot on 2>/dev/null

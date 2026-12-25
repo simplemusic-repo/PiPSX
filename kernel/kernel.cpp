@@ -322,6 +322,7 @@ void CKernel::MainLoop (void)
 		if (bWLAN) bm_net_service ();
 		m_Audio.SetVolume (options.volume);
 		m_Display.SetShape (options.shape, options.border);
+		m_Display.SetFilter (options.filter);
 		m_Audio.Update (options.sound);
 		bool bDirty = menu_dirty ();
 		if (menu_is_open ())

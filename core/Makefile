@@ -1,10 +1,10 @@
 # The emulator core as one object file: PCSX-ReARMed, its C library and core/*.c.
 # Called by scripts/build-kernel.sh in the build folder (ROOT, PCSX, PREFIX, CPU).
-OWN	= glue threads psx menu font8x16 menufont hdmi
+OWN	= fine fine_gte glue threads psx menu font8x16 menufont hdmi
 OBJS	= $(OWN:%=own_%.o)
 ENTRY	= psx_main psx_speed psx_fps psx_rate px_in_use px_folder_mounts px_font \
 	  menu_key menu_is_open menu_draw menu_dirty menu_pads options options_load options_save options_defaults hdmi_lines hdmi_lowest \
-	  pad_set pad_set_right pad_set_name pad_there
+	  px_lines px_faces pad_set pad_set_right pad_set_name pad_there
 CPUFLAGS = -mcpu=$(CPU) -mno-outline-atomics -fno-common -fno-stack-protector
 INCLUDE	= -I$(ROOT)/core/include -include px_compat.h
 FLAGS	= -O2 $(CPUFLAGS) -ffunction-sections -fdata-sections -fno-strict-aliasing -D_GNU_SOURCE $(INCLUDE) \
@@ -20,7 +20,7 @@ core.o: $(OBJS) pcsx.stamp $(ROOT)/core/Makefile
 pcsx.stamp: pcsx
 	@cmp -s pcsx.a pcsx.last || { cp pcsx.a pcsx.last; touch $@; }
 pcsx:
-	+CFLAGS="-O2 $(CPUFLAGS) -D_GNU_SOURCE $(INCLUDE)" $(MAKE) -s -C $(PCSX) -f Makefile.libretro platform=pipsx TARGET=$(CURDIR)/pcsx.a OBJDIR=$(CURDIR)/pcsx \
+	+CFLAGS="-O2 $(CPUFLAGS) -D_GNU_SOURCE $(INCLUDE) -I$(ROOT)/core" $(MAKE) -s -C $(PCSX) -f Makefile.libretro platform=pipsx TARGET=$(CURDIR)/pcsx.a OBJDIR=$(CURDIR)/pcsx \
 		CC=$(PREFIX)gcc CXX=$(PREFIX)g++ AS=$(PREFIX)as LD=$(PREFIX)ld AR=$(PREFIX)ar NO_UNDEF_CHECK=1 > pcsx.log
 
 own_%.o: $(ROOT)/core/%.c $(ROOT)/VERSION

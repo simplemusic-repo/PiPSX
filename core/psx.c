@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include "libretro.h"
 #include "pipsx.h"
+#include "fine.h"
 #include "menu.h"
 #include "psx.h"
 
@@ -66,7 +67,7 @@ option(const char *k)
     if (IS("gpu_thread_rendering"))    return "enabled";
     if (IS("spu_thread"))              return "enabled";
     if (IS("cd_readahead"))            return "75";
-    if (IS("neon_enhancement_enable")) return ON(options.hires);
+    if (IS("neon_enhancement_enable")) return "disabled";       /* fine.c does it better */
     if (IS("dithering"))               return ON(options.dither);
     if (IS("frameskip_type"))          return options.skip ? "auto" : "disabled";
     if (IS("spu_interpolation"))       return options.smooth == 0 ? "off" : options.smooth == 1 ? "simple" : "gaussian";
@@ -190,6 +191,40 @@ int psx_discs(void) { return running && has_disc ? (int) disc.get_num_images() :
 int psx_disc(void)  { return running && has_disc ? (int) disc.get_image_index() : 0; }
 
 static unsigned pictures;
+unsigned px_lines;                          /* of the console, in the next picture */
+
+/* ---------------- the improved picture ---------------- */
+
+static int lowered;                         /* the resolution is too much for this game: so many steps less */
+
+void fine_picture(const uint32_t *p, unsigned pitch, unsigned w, unsigned h) { px_lines = fine_lines; px_picture(p, pitch, w, h); }
+void fine_wait(void) { px_wait(); }
+void fine_go(void)   { px_go(); }
+void fine_wake(void) { px_wake(); }
+void fine_turn(void) { px_yield(); px_go(); }
+void fine_helper(void (*f)(void *)) { px_thread(f, NULL, 3, "painter"); }
+
+static void
+improve(void)
+{
+    fine_config c = { options.res + 1 - lowered, options.steady, options.texture, options.colors, options.dither };
+    if (c.scale < 1) c.scale = 1;
+    if (!options.res && !options.steady && !options.texture && !options.colors) c.scale = 0;
+    fine_setup(&c, fine_idle());
+}
+
+/* once a second: are its cores too slow? */
+static void
+relieve(int percent)
+{
+    static int bad;
+    bad = fine_on && percent < 96 && options.res - lowered > 0 && px_busy(2) > 60 ? bad + 1 : 0;
+    if (bad < 3) return;
+    bad = 0;
+    lowered++;
+    px_log("the picture is too much work: now %d times the resolution", options.res + 1 - lowered);
+    improve();
+}
 static uint32_t *last;                      /* a copy of the last picture, for the thumbnails */
 static unsigned last_w, last_h;
 
@@ -197,7 +232,8 @@ static void
 video(const void *data, unsigned w, unsigned h, size_t pitch)
 {
     if (!data || data == RETRO_HW_FRAME_BUFFER_VALID || !w || !h || w > 1024 || h > 512) return;
-    px_picture(data, pitch / 4, w, h);
+    if (fine_shown) fine_shown = 0;         /* the improved one is there already */
+    else { px_lines = h; px_picture(data, pitch / 4, w, h); }
     if (!last) last = malloc(1024 * 512 * 4);
     last_w = w;
     last_h = h;
@@ -240,6 +276,8 @@ stop(void)
 {
     if (!running) return;
     running = 0;
+    fine_idle();
+    fine_setup(&(fine_config) { 0 }, NULL);
     retro_unload_game();
     retro_deinit();
     audio_status = NULL;
@@ -284,6 +322,8 @@ start(const char *path)
     pictures = 0;
     running  = 1;
     controllers();
+    lowered = 0;
+    improve();
     return 1;
 }
 
@@ -397,7 +437,7 @@ request(void)
         case DO_RESET:   if (running) retro_reset(); break;
         case DO_SAVE:    ok = running && state_save(arg_n); break;
         case DO_LOAD:    ok = running && state_load(arg_n); break;
-        case DO_OPTIONS: changed = 1; if (running) controllers(); break;
+        case DO_OPTIONS: changed = 1; lowered = 0; if (running) { controllers(); improve(); } break;
         case DO_DISC:
             ok = running && has_disc && disc.set_eject_state(true) && disc.set_image_index(arg_n);
             /* the game has to see the lid open for a while */
@@ -431,6 +471,7 @@ psx_main(void *unused)
             int have = px_audio_fill(sound), full = 44100 / 10;
             audio_status(true, have > full ? 100 : have * 100 / full, have < 44100 / 60);
         }
+        fine_frame();
         retro_run();
         frames++;
 
@@ -443,6 +484,7 @@ psx_main(void *unused)
         if (now - second >= 1000000) {
             speed  = (int) (frames * 100000000.0 / fps / (double) (now - second) + 0.5);
             shown  = (int) ((pictures - pics) * 1000000ull / (now - second));
+            relieve(speed);
             second = now;
             frames = 0;
             pics   = pictures;

@@ -14,6 +14,7 @@ public:
 	bool Initialize (void);
 	// SHAPE_ of menu.h: form of the monitor; border: 0 none, 1 narrow, 2 wide
 	void SetShape (unsigned nShape, unsigned nBorder);
+	void SetFilter (unsigned nFilter) { if (nFilter != m_nFilter) { m_nFilter = nFilter; Redraw (); } }	// FILTER_ of menu.h
 	void Splash (void);			// the start picture, until the PC shows something
 	void Status (const char *pText);	// small line below it
 	void Blink (void);			// its three dots; called by the timer, 100 times a second
@@ -44,17 +45,18 @@ public:
 	unsigned m_nShown, m_nMaxUs;
 
 private:
-	void Draw (const u32 *pPixels, unsigned nPitch, unsigned w, unsigned h);
+	void Draw (const u32 *pPixels, unsigned nPitch, unsigned w, unsigned h, unsigned nFilter = 0, unsigned nLines = 0);
 
 	void DrawCorner (u8 *pPage);
 	void WaitShown (void);			// the page to draw into is no longer on the monitor
 	void Flipped (void);			// a new page has been handed to the monitor
 
 	void FillSplash (unsigned x, unsigned y, unsigned w, unsigned h, u32 nColor);
+	void DrawSplash (void);
 
 	volatile bool m_bSplash;
 	bool m_bHold;
-	unsigned m_nBlink;
+	unsigned m_nBlink, m_nFilter = 0;
 	char m_Status[64];
 	CBcmFrameBuffer *m_pFrameBuffer;
 	char m_Corner[64];

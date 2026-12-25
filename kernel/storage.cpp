@@ -54,7 +54,7 @@ static bool CopyFile (const char *pFrom, const char *pTo)
 		{
 			nShown = nPercent / 2;
 			CString Text;
-			Text.Format ("First start: copying files, %3u %%", nPercent);
+			Text.Format ("Copying files, %u %%", nPercent);
 			(*s_pProgress) (Text);
 		}
 	}
@@ -160,7 +160,7 @@ bool StorageInit (CDevice *pCard, u64 ullCardSize, TStorageProgress *pProgress)
 	}
 	unsigned nMB = (unsigned) (nSize / 2048);
 
-	if (pProgress) (*pProgress) ("First start: setting up the SD card");
+	if (pProgress) (*pProgress) ("Setting up the SD card for the first start");
 	pLog->Write (From, LogNotice, "first start: exFAT data partition %u MB", nMB);
 
 	static const MKFS_PARM Parm = { FM_EXFAT, 0, 0, 0, 32768 };

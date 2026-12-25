@@ -4,7 +4,7 @@
 <p align="center"><i>All four processor cores, no Linux underneath</i></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-v0.02-2b6cb0" alt="v0.02">
+<img src="https://img.shields.io/badge/version-v0.03-2b6cb0" alt="v0.03">
 <img src="https://img.shields.io/badge/Raspberry%20Pi-4%20%2F%20400-c51a4a" alt="Raspberry Pi 4 / 400">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL%203-3c873a" alt="GPL 3"></a>
 </p>
@@ -13,14 +13,14 @@ The Pi starts straight into the list of games, without an operating system under
 from [PCSX-ReARMed](https://github.com/libretro/pcsx_rearmed), the access to the Pi's hardware from
 [Circle](https://github.com/rsta2/circle).
 
-> First version (v0.02). For trying out: so far tested in an emulator only, not yet on a real Pi.
+> First version (v0.03). For trying out: runs on a Pi 400, but only few games have been tried so far.
 
 <p align="center"><img src="docs/screens/menu.png" width="48%" alt="The menu"> <img src="docs/screens/game.png" width="48%" alt="The menu during a game"></p>
 
 ## Quick start
 
-1. Write the image `PiPSX-v0.02.img` to an SD card, for example with the Raspberry Pi Imager
-2. Copy your games to the folder `games` of the drive **PIPSX** (600 MB)
+1. Write the image `PiPSX-v0.03.img` to an SD card, for example with the Raspberry Pi Imager
+2. Copy your games to the folder `games` of the drive **PIPSX** (1 GB)
 3. Put the card into the Pi 4 / 400, connect a monitor to HDMI 0 and a controller, switch on
 
 Games and BIOS are **not included**. Use the discs and the console you own.
@@ -36,7 +36,8 @@ The **PS / Home button**, **Select + Start** held for a moment, or Esc / F12 on 
 cross chooses, circle goes back, L1 / R1 change the area. The menu is in English or German (System, *Language*).
 
 - saved states with a picture, ten for each game; a memory card for each game or one for all
-- double resolution, the dithering of the console on or off, the monitor follows 50 / 60 Hz
+- an improved picture in the levels *Low*, *Medium* and *High*, each part also on its own (see below)
+- the monitor follows 50 / 60 Hz; the picture sharp, soft or with the lines of a tube
 - controllers over USB and Bluetooth (DualShock 4, Switch Pro and others), joysticks at the GPIO;
   a controller nobody knows asks for its buttons once
 - sound over HDMI, USB or the jack
@@ -45,14 +46,27 @@ cross chooses, circle goes back, L1 / R1 change the area. The menu is in English
 Keyboard as player 1: arrows, X C S D = cross circle square triangle, Q R = L1 R1, W E = L2 R2, Enter = Start, Space = Select.
 *Print* makes a screenshot.
 
+## The improved picture
+
+The console rounds every corner to whole points and stretches textures without regard to depth: that is why everything
+trembles and bends. PiPSX keeps the corners as they were before the rounding and draws the picture a second time beside
+the original:
+
+- **steady picture**: exact corners, textures right in depth
+- **smooth textures**, those of 3D objects or all
+- **full colours** instead of 15 bits with a pattern
+- **2, 3 or 4 times the resolution**
+
+If a game is too much for it, PiPSX lowers the resolution by itself. *Off* shows the picture of the console.
+
 ## Four cores
 
 | Core | Work |
 |---|---|
 | 0 | USB, picture on the monitor, mixing of the sound, menu, network |
 | 1 | the processor of the PlayStation (recompiler for ARM64) |
-| 2 | its graphics |
-| 3 | its sound, reading the disc ahead, compiling |
+| 2 | its graphics, the improved picture |
+| 3 | its sound, reading the disc ahead, compiling, half of the improved picture |
 
 *Picture, Show speed* shows how busy they are.
 
@@ -63,7 +77,7 @@ On Linux (x86-64) with `git curl make python3 mtools parted gcc`:
 ```
 scripts/setup.sh          # toolchain, Circle, PCSX-ReARMed, firmware
 scripts/build-kernel.sh
-scripts/make-image.sh     # work/out/PiPSX-v0.02.img
+scripts/make-image.sh     # work/out/PiPSX-v0.03.img
 ```
 
 `DATA_MB=0 scripts/make-image.sh` makes a small image; the Pi then sets up the drive PIPSX over the whole card at the first start.

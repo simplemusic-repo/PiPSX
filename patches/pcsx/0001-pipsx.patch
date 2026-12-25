@@ -41,3 +41,265 @@ index 72e6ede..9be3b4e 100644
  # Emscripten
  else ifeq ($(platform), emscripten)
     TARGET  := $(TARGET_NAME)_libretro_$(platform).bc
+diff --git a/libpcsxcore/new_dynarec/assem_arm64.c b/libpcsxcore/new_dynarec/assem_arm64.c
+index 97ca617..9912bb4 100644
+--- a/libpcsxcore/new_dynarec/assem_arm64.c
++++ b/libpcsxcore/new_dynarec/assem_arm64.c
+@@ -1798,6 +1798,8 @@ static void c2op_epilogue(u_int op,u_int reglist)
+ }
+ 
+ #include "../gte_arm64.h"
++void fine_rtp(psxCP2Regs *regs, u32 code);    // core/fine_gte.c
++void fine_rtp_nf(psxCP2Regs *regs, u32 code);
+ 
+ static void c2op_assemble(struct compile_state *st, int i, const struct regstat *i_regs)
+ {
+@@ -1832,6 +1834,10 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat
+         goto do_handler;
+       do_handler:
+ #endif
++      case GTEOP_RTPT:
++        // the same, and it keeps the corners before rounding
++        handler = need_flags ? fine_rtp : fine_rtp_nf;
++        // fallthrough
+       default:
+         (void)(need_ir + shift + lm);
+         c2op_prologue(st, c2op, i, i_regs, reglist);
+diff --git a/libpcsxcore/new_dynarec/new_dynarec.c b/libpcsxcore/new_dynarec/new_dynarec.c
+index d5dfb73..040bb3e 100644
+--- a/libpcsxcore/new_dynarec/new_dynarec.c
++++ b/libpcsxcore/new_dynarec/new_dynarec.c
+@@ -43,6 +43,8 @@ static Jit g_jit;
+ #include "../psxhle.h"
+ #include "../psxinterpreter.h"
+ #include "../psxcounters.h"
++#include "fine.h"
++void fine_store(uint32_t addr, uint32_t reg); // core/fine_gte.c
+ #include "../gte.h"
+ #include "emu_if.h" // emulator interface
+ #include "linkage_offsets.h"
+@@ -3424,6 +3426,38 @@ static u_int resolve_const_io(int i, const struct regstat *i_regs, int *is_const
+   return ~0;
+ }
+ 
++#ifdef __aarch64__
++// A word that is loaded and stored again as it is may be a corner of a polygon:
++// core/fine_gte.c lets its exact position follow. dir 1: is there a store
++// for this load? -1: is there a load for this store?
++static int fine_is_copy(const struct compile_state *st, int i, int dir)
++{
++  int j, r = dir > 0 ? dops[i].rt1 : dops[i].rs2;
++  if (r == 0)
++    return 0;
++  for (j = i + dir; j >= 0 && j < st->slen && j - i < 64 && i - j < 64; j += dir) {
++    if (dir > 0 && dops[j].opcode == 0x2b && dops[j].rs2 == r)
++      return 1;
++    if (dops[j].rt1 == r || dops[j].rt2 == r)
++      return dir < 0 && dops[j].opcode == 0x23;
++    if (dir > 0 && dops[j].is_ujump)
++      return 0;
++  }
++  return 0;
++}
++
++static void fine_copy_assemble(const struct regstat *i_regs, int ar, int r,
++  void *func, u_int reglist)
++{
++  save_regs(reglist | (1u << ar));
++  if (ar != 0)
++    emit_mov(ar, 0);
++  emit_movimm(r, 1);
++  emit_far_call(func);
++  restore_regs(reglist | (1u << ar));
++}
++#endif
++
+ static void load_assemble(struct compile_state *st, int i,
+   const struct regstat *i_regs, int ccadj_)
+ {
+@@ -3452,6 +3486,10 @@ static void load_assemble(struct compile_state *st, int i,
+     return;
+   is_dummy = dops[i].rt1 == 0 || tl != get_reg_w(i_regs->regmap, dops[i].rt1);
+   reglist &= ~(1 << tl);
++#ifdef __aarch64__
++  if (dops[i].opcode == 0x23 && !is_dummy && fine_is_copy(st, i, 1))
++    fine_copy_assemble(i_regs, addr_hr, dops[i].rt1, fine_load, reglist);
++#endif
+   if (!c && !inline_slow_io) {
+     addr_hr_io = addr_hr;
+     jaddr = emit_fastpath_cmp_jump(st, i, i_regs, addr_hr,
+@@ -3691,6 +3729,10 @@ static void store_assemble(struct compile_state *st, int i,
+   assert(addr_hr >= 0);
+   if(i_regs->regmap[HOST_CCREG]==CCREG) reglist&=~(1<<HOST_CCREG);
+   reglist |= 1u << addr_hr;
++#ifdef __aarch64__
++  if (dops[i].opcode == 0x2b && fine_is_copy(st, i, -1))
++    fine_copy_assemble(i_regs, addr_hr, dops[i].rs2, fine_save, reglist);
++#endif
+   if (inline_slow_io)
+     /* no direct write */;
+   else if (!c) {
+@@ -4285,6 +4327,18 @@ static void c2ls_assemble(struct compile_state *st, int i,
+ 
+   cop2_do_stall_check(st, 0, i, i_regs, reglist);
+ 
++#ifdef __aarch64__
++  if (dops[i].opcode == 0x3a && copr >= 12 && copr <= 15) {
++    // a corner goes to the memory: core/fine_gte.c keeps its exact position
++    save_regs(reglist);
++    if (ar != 0)
++      emit_mov(ar, 0);
++    emit_movimm(copr, 1);
++    emit_far_call(fine_store);
++    restore_regs(reglist);
++  }
++#endif
++
+   if (dops[i].opcode==0x3a) { // SWC2
+     cop2_get_dreg(copr,tl,-1);
+     type=STOREW_STUB;
+diff --git a/plugins/gpu_neon/psx_gpu_if.c b/plugins/gpu_neon/psx_gpu_if.c
+index a8e5e93..e24a7d0 100644
+--- a/plugins/gpu_neon/psx_gpu_if.c
++++ b/plugins/gpu_neon/psx_gpu_if.c
+@@ -30,6 +30,7 @@ static int initialized;
+ static noinline void sync_enhancement_buffers(int x, int y, int w, int h);
+ 
+ #include "../gpulib/gpu.h"
++#include "fine.h"
+ #include "psx_gpu/psx_gpu.c"
+ #include "psx_gpu/psx_gpu_parse.c"
+ 
+@@ -170,11 +171,13 @@ void renderer_sync_ecmds(uint32_t *ecmds)
+   s32 dummy0 = 0;
+   u32 dummy1 = 0;
+   gpu_parse(&egpu, ecmds + 1, 6 * 4, ecmds, &dummy0, &dummy0, &dummy1);
++  fine_ecmds(ecmds);
+ }
+ 
+ void renderer_update_caches(int x, int y, int w, int h, int state_changed)
+ {
+   update_texture_cache_region(&egpu, x, y, x + w - 1, y + h - 1);
++  fine_upload(x, y, w, h);
+ 
+   if (gpu.state.enhancement_active) {
+     if (state_changed) {
+diff --git a/plugins/gpulib/gpu.c b/plugins/gpulib/gpu.c
+index 4ffc813..3cb66cd 100644
+--- a/plugins/gpulib/gpu.c
++++ b/plugins/gpulib/gpu.c
+@@ -18,6 +18,7 @@
+ #include "../../libpcsxcore/gpu.h" // meh
+ #include "../../frontend/plugin_lib.h"
+ #include "../../include/compiler_features.h"
++#include "fine.h"
+ 
+ #ifndef ARRAY_SIZE
+ #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
+@@ -40,6 +41,12 @@ static void sync_renderer(struct psx_gpu *gpu)
+     renderer_flush_queues();
+ }
+ 
++uint16_t *fine_idle(void)
++{
++  sync_renderer(&gpu);
++  return gpu.vram;
++}
++
+ static void sync_renderer_ecmds(struct psx_gpu *gpu)
+ {
+   if (gpu_async_enabled(gpu))
+@@ -694,7 +701,10 @@ int do_vram_copy(uint16_t *vram, const uint32_t *ex_regs, const uint32_t *params
+     }
+   }
+ 
++  fine_copying = 1;
+   renderer_update_caches(dx, dy, w, h, 0);
++  fine_copying = 0;
++  fine_copy(sx, sy, dx, dy, w, h, msb != 0);
+   return 4;
+ }
+ 
+diff --git a/plugins/gpulib/gpu_async.c b/plugins/gpulib/gpu_async.c
+index b3c2c8a..745c916 100644
+--- a/plugins/gpulib/gpu_async.c
++++ b/plugins/gpulib/gpu_async.c
+@@ -17,6 +17,7 @@
+ #include "../../include/arm_features.h"
+ #include "../../include/compiler_features.h"
+ #include "../../frontend/pcsxr-threads.h"
++#include "fine.h"
+ 
+ //#define agpu_log gpu_log
+ #define agpu_log(...)
+@@ -181,6 +182,8 @@ static int do_add(struct psx_gpu_async *agpu, const void *list, int list_words)
+ {
+   uint32_t pos_added = agpu->pos_added;
+   int ret = do_add_pos(agpu, list, list_words, &pos_added);
++  if (ret)
++    fine_note((pos_added - list_words) & AGPU_BUF_MASK, list, list_words);
+   BARRIER();
+   WRPOS(agpu->pos_added, pos_added);
+   return ret;
+@@ -255,8 +258,10 @@ int gpu_async_do_cmd_list(struct psx_gpu *gpu, const uint32_t *list_data, int li
+         add_draw_area_e(agpu, pos_added, 0, gpu->ex_regs);
+     }
+     pos_handled = pos;
+-    if (pos)
++    if (pos) {
+       renderer_do_cmd_list((uint32_t *)list_data, pos, agpu->ex_regs, &cyc_sum, &cyc, &cmd);
++      fine_list(list_data, pos, -1);
++    }
+   }
+ 
+   for (; pos < list_len; pos += len)
+@@ -400,6 +405,8 @@ int gpu_async_do_cmd_list(struct psx_gpu *gpu, const uint32_t *list_data, int li
+       if (!skip) {
+         int added = dst_can_add = do_add_pos(agpu, list, len, &pos_added);
+         pos_handled += added;
++        if (added)
++          fine_note((pos_added - len) & AGPU_BUF_MASK, list, len);
+       }
+       else
+         pos_handled += len;
+@@ -488,6 +495,7 @@ static STRHEAD_RET_TYPE gpu_async_thread(void *unused)
+     int pos = agpu->pos_used & AGPU_BUF_MASK;
+     int done, cycles_dummy = 0, cmd = -1;
+     assert(len >= 0);
++    __atomic_thread_fence(__ATOMIC_ACQUIRE); // first the position, then what is there
+     if (len == 0 && !renderer_dirty) {
+       switch (agpu->wait_mode) {
+         case waitmode_full:
+@@ -518,6 +526,10 @@ static STRHEAD_RET_TYPE gpu_async_thread(void *unused)
+     done = renderer_do_cmd_list(agpu->cmd_buffer + pos, len, agpu->ex_regs,
+              &cycles_dummy, &cycles_dummy, &cmd);
+     renderer_dirty |= done;
++    if (fine_on && done) {
++      renderer_flush_queues(); // drawn textures are read from the vram
++      fine_list(agpu->cmd_buffer + pos, done, pos);
++    }
+     if (done != len) {
+       const void *list = agpu->cmd_buffer + pos + done;
+       switch (cmd) {
+diff --git a/plugins/gpulib/vout_pl.c b/plugins/gpulib/vout_pl.c
+index feb6389..65d1dfe 100644
+--- a/plugins/gpulib/vout_pl.c
++++ b/plugins/gpulib/vout_pl.c
+@@ -12,6 +12,7 @@
+ #include <string.h>
+ #include "gpu.h"
+ #include "../../frontend/plugin_lib.h"
++#include "fine.h"
+ 
+ static const struct rearmed_cbs *cbs;
+ 
+@@ -94,6 +95,9 @@ int vout_update(struct psx_gpu *gpu, int src_x, int src_y)
+     return 0;
+ 
+   check_mode_change(gpu, 0);
++  fine_shown = 0;
++  if (fine_on && bpp == 16)
++    fine_show(src_x + src_x2, src_y, x, y, w, h, gpu->state.w_out_old, gpu->state.h_out_old);
+   if (gpu->state.enhancement_active) {
+     if (!gpu->state.enhancement_was_active)
+       return 0; // buffer not ready yet

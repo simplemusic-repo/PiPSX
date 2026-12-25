@@ -8,6 +8,7 @@ extern "C" {
 
 enum { SND_AUTO, SND_HDMI, SND_USB, SND_JACK, SND_OFF, SND_COUNT };
 enum { SHAPE_AUTO, SHAPE_4_3, SHAPE_5_4, SHAPE_16_10, SHAPE_16_9, SHAPE_COUNT };
+enum { FILTER_SHARP, FILTER_SOFT, FILTER_TUBE, FILTER_COUNT };
 enum { PADTYPE_DUALSHOCK, PADTYPE_DIGITAL, PADTYPE_COUNT };
 
 #define PAD_FUNCTIONS 16        /* the buttons of a PlayStation controller, FN_ */
@@ -25,7 +26,11 @@ typedef struct {
     int follow;                 /* 1: the monitor runs at the rate of the game */
     int bluetooth;              /* the Pi's own radio, for controllers */
     int gpiojoy;                /* 0, 1 or 2 Atari joysticks on the GPIO pins */
-    int hires;                  /* twice the resolution */
+    int res;                    /* 0..3: 1 to 4 times the resolution */
+    int steady;                 /* no trembling: 0 no, 1 corners, 2 textures too */
+    int texture;                /* smooth textures: 0 no, 1 those of 3D objects, 2 all */
+    int colors;                 /* full colours instead of 15 bits */
+    int filter;                 /* FILTER_: how the picture gets to the size of the monitor */
     int dither;                 /* the console's own dithering */
     int skip;                   /* leave out pictures when a game is too heavy */
     int smooth;                 /* 0 raw, 1 linear, 2 as the console: how sound is resampled */

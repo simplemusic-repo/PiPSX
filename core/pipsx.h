@@ -18,6 +18,7 @@ void        px_audio_close(void *src);
 void        px_audio(void *src, const void *buf, int frames, int gain);
 int         px_audio_fill(void *src);               /* frames that wait to be played */
 /* a finished picture, 0xXXRRGGBB; is copied before it returns */
+extern unsigned px_lines;                           /* lines of the console in the next one */
 void        px_picture(const uint32_t *pixels, unsigned pitch, unsigned w, unsigned h);
 
 /* memory, files and threads for the C library of the core (glue.c) */
