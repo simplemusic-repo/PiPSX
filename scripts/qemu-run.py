@@ -11,7 +11,7 @@ if steps and steps[0] == 'keep': steps = steps[1:]
 else:
     shutil.copy(img, sd); os.truncate(sd, 1 << 30)
 if os.path.exists(mon): os.remove(mon)
-q = subprocess.Popen(['qemu-system-aarch64', '-M', 'raspi3b', '-kernel', root + '/work/build/rpi3/kernel8.img',
+q = subprocess.Popen(['qemu-system-aarch64', '-M', 'raspi3b', '-kernel', os.environ.get('KERNEL', root + '/work/build/rpi3/kernel8.img'),
     '-drive', f'file={sd},if=sd,format=raw', '-serial', 'file:' + log, '-display', 'none', '-gdb', 'tcp::1234',
     '-monitor', f'unix:{mon},server,nowait', '-device', 'usb-kbd', "-append", "sounddev=none bluetooth=off wlan=off follow=off"])
 for _ in range(50):
