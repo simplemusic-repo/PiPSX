@@ -1,0 +1,13 @@
+--- a/lib/translationtable64.cpp	2026-12-19 07:03:32.071128019 +0100
++++ b/lib/translationtable64.cpp	2026-12-19 07:03:32.071149593 +0100
+@@ -162,6 +162,10 @@
+ 				pDesc->AttrIndx = ATTRINDX_COHERENT;
+ 				pDesc->SH	= ATTRIB_SH_OUTER_SHAREABLE;
+ 			}
++			else
++			{
++				pDesc->PXN = 0;		// PiPSX: the recompilers write code to the heap
++			}
+ 		}
+ 
+ 		nBaseAddress += ARMV8MMU_LEVEL3_PAGE_SIZE;

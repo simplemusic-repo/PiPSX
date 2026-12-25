@@ -1,0 +1,19 @@
+# PiPSX - Raspberry Pi 4 / 400, 64 Bit
+arm_64bit=1
+arm_boost=1
+kernel_address=0x80000
+initial_turbo=0
+disable_splash=1
+disable_overscan=1
+gpu_mem=128
+
+hdmi_force_hotplug=1
+
+[pi3]
+kernel=kernel8.img
+[pi4]
+kernel=kernel8-rpi4.img
+max_framebuffers=2
+[all]
+# the picture rate from the menu
+include hdmi.txt

@@ -1,0 +1,43 @@
+diff --git a/Makefile b/Makefile
+index c72426a..4d38a12 100644
+--- a/Makefile
++++ b/Makefile
+@@ -466,7 +466,10 @@ INC_LIBRETRO_COMMON := 1
+ 
+ endif # $(PLATFORM) == "libretro"
+ 
+-ifeq "$(USE_RTHREADS)" "1"
++ifeq ($(platform), pipsx)
++# has threads of its own
++INC_LIBRETRO_COMMON := 1
++else ifeq "$(USE_RTHREADS)" "1"
+ OBJS += frontend/pcsxr-threads.o
+ OBJS += deps/libretro-common/features/features_cpu.o
+ $(OBJDIR)/frontend/main.o: CFLAGS += -DHAVE_RTHREADS
+diff --git a/Makefile.libretro b/Makefile.libretro
+index 72e6ede..9be3b4e 100644
+--- a/Makefile.libretro
++++ b/Makefile.libretro
+@@ -633,6 +633,22 @@ else ifeq ($(platform), miyoo)
+ 	BUILTIN_GPU = unai
+ 	DYNAREC = ari64
+ 
++# PiPSX: Raspberry Pi without an operating system, newlib, own threads (core/threads.c)
++else ifeq ($(platform), pipsx)
++   TARGET := pcsx.a
++   ARCH := arm64
++   CFLAGS += -DNO_DYLIB -DNO_SOCKET -DPIPSX
++   NO_POSIX_MEMALIGN := 1
++   NO_MMAP := 1
++   LIBPTHREAD :=
++   LIBDL :=
++   USE_RTHREADS = 0
++   STATIC_LINKING = 1
++   HAVE_PHYSICAL_CDROM = 0
++   USE_LIBRETRO_VFS = 0
++   BUILTIN_GPU = neon
++   DYNAREC = ari64
++
+ # Emscripten
+ else ifeq ($(platform), emscripten)
+    TARGET  := $(TARGET_NAME)_libretro_$(platform).bc

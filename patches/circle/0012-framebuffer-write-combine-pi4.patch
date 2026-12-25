@@ -1,0 +1,22 @@
+diff --git a/lib/translationtable64.cpp b/lib/translationtable64.cpp
+index df6cb3ac..04e7b2fd 100644
+--- a/lib/translationtable64.cpp
++++ b/lib/translationtable64.cpp
+@@ -136,9 +136,14 @@ TARMV8MMU_LEVEL3_DESCRIPTOR *CTranslationTable::CreateLevel3Table (uintptr nBase
+ 			pDesc->PXN = 1;
+ 
+ #if RASPPI >= 4
+-			if (   (   nBaseAddress >= m_nMemSize
+-			        && nBaseAddress < MEM_HIGHMEM_START)
+-			    || nBaseAddress > MEM_HIGHMEM_END)
++			if (   nBaseAddress >= m_nMemSize
++			    && nBaseAddress < MEM_HIGHMEM_START)
++			{
++				// PiPSX: GPU memory (framebuffer) as write-combining, as on the Pi 3
++				pDesc->AttrIndx = ATTRINDX_WRITECOMB;
++				pDesc->SH	= ATTRIB_SH_OUTER_SHAREABLE;
++			}
++			else if (nBaseAddress > MEM_HIGHMEM_END)
+ #else
+ 			if (nBaseAddress >= m_nMemSize && nBaseAddress < ARM_IO_BASE)
+ 			{

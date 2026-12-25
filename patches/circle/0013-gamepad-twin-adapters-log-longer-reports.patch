@@ -1,0 +1,295 @@
+diff --git a/include/circle/usb/usbdevice.h b/include/circle/usb/usbdevice.h
+index d188be66..f0aa4579 100644
+--- a/include/circle/usb/usbdevice.h
++++ b/include/circle/usb/usbdevice.h
+@@ -95,6 +95,8 @@ public:
+ 	}
+ #endif
+ 
++	const char *GetProductName (void) const	{ return m_szProduct; }	// PiPSX: "" if it has none
++
+ protected:
+ 	void SetAddress (u8 ucAddress);		// xHCI: set slot ID
+ 
+@@ -104,6 +106,7 @@ private:
+ #endif
+ 
+ private:
++	char m_szProduct[40];			// PiPSX
+ 	CUSBHostController *m_pHost;
+ 	CUSBHCIRootPort	   *m_pRootPort;	// the root port, this device is connected to
+ 	CUSBStandardHub	   *m_pHub;		// alternatively the hub, this device is connected to
+diff --git a/include/circle/usb/usbgamepad.h b/include/circle/usb/usbgamepad.h
+index 8d4b88eb..897c9dda 100644
+--- a/include/circle/usb/usbgamepad.h
++++ b/include/circle/usb/usbgamepad.h
+@@ -222,8 +222,16 @@ protected:
+ 
+ 	u16 m_usReportSize;
+ 
++	boolean m_bLongerReports;	// PiPSX: reports longer than m_usReportSize are read too
++	unsigned m_nSubPad;		// PiPSX: 1: the report was the second pad of a twin adapter (index + 0x100 to the handler)
++
+ 	unsigned m_nDeviceNumber;
+ 	static CNumberPool s_DeviceNumberPool;
++
++private:
++	unsigned m_nRawLogged;		// PiPSX: raw reports written to the log
++	unsigned m_nRawLastSize[4];
++	u8 m_RawLast[4][32];
+ };
+ 
+ #endif
+diff --git a/include/circle/usb/usbgamepadstandard.h b/include/circle/usb/usbgamepadstandard.h
+index c7e0cf94..43988183 100644
+--- a/include/circle/usb/usbgamepadstandard.h
++++ b/include/circle/usb/usbgamepadstandard.h
+@@ -46,6 +46,9 @@ private:
+ 
+ 	u8 *m_pHIDReportDescriptor;
+ 	u16 m_usReportDescriptorLength;
++
++	u32 m_nTwinID;			// PiPSX: report ID of the second pad of a twin adapter, 0: none
++	TGamePadState m_SubState[2];
+ };
+ 
+ #endif
+diff --git a/lib/usb/usbdevice.cpp b/lib/usb/usbdevice.cpp
+index dbc710c3..2282daa9 100644
+--- a/lib/usb/usbdevice.cpp
++++ b/lib/usb/usbdevice.cpp
+@@ -53,6 +53,7 @@ CUSBDevice::CUSBDevice (CUSBHostController *pHost, TUSBSpeed Speed, CUSBHCIRootP
+ 	m_pConfigDesc (0),
+ 	m_pConfigParser (0)
+ {
++	m_szProduct[0] = '\0';
+ 	assert (m_pHost != 0);
+ 	assert (m_pRootPort != 0);
+ 
+@@ -84,6 +85,7 @@ CUSBDevice::CUSBDevice (CUSBHostController *pHost, TUSBSpeed Speed,
+ 	m_pConfigDesc (0),
+ 	m_pConfigParser (0)
+ {
++	m_szProduct[0] = '\0';
+ 	assert (m_pHost != 0);
+ 	assert (m_pHub != 0);
+ 
+@@ -371,6 +373,9 @@ boolean CUSBDevice::Initialize (void)
+ 		SerialNumber = USBString.Get ();
+ 	}
+ 
++	strncpy (m_szProduct, Product.GetLength () > 0 ? Product.c_str () : Vendor.c_str (), sizeof m_szProduct - 1);	// PiPSX
++	m_szProduct[sizeof m_szProduct - 1] = '\0';
++
+ 	if (   Vendor.GetLength () > 0
+ 	    || Product.GetLength () > 0)
+ 	{
+diff --git a/lib/usb/usbgamepad.cpp b/lib/usb/usbgamepad.cpp
+index f423357f..728ba256 100644
+--- a/lib/usb/usbgamepad.cpp
++++ b/lib/usb/usbgamepad.cpp
+@@ -36,8 +36,12 @@ CUSBGamePadDevice::CUSBGamePadDevice (CUSBFunction *pFunction)
+ :	CUSBHIDDevice (pFunction),
+ 	m_pStatusHandler (0),
+ 	m_usReportSize (0),
+-	m_nDeviceNumber (0)	// not assigned
++	m_bLongerReports (FALSE),
++	m_nSubPad (0),
++	m_nDeviceNumber (0),	// not assigned
++	m_nRawLogged (0)
+ {
++	memset (m_nRawLastSize, 0, sizeof m_nRawLastSize);
+ 	memset (&m_State, 0, sizeof m_State);
+ }
+ 
+@@ -56,7 +60,7 @@ CUSBGamePadDevice::~CUSBGamePadDevice (void)
+ boolean CUSBGamePadDevice::Configure (void)
+ {
+ 	assert (m_usReportSize != 0);
+-	if (!CUSBHIDDevice::ConfigureHID (m_usReportSize))
++	if (!CUSBHIDDevice::ConfigureHID (m_bLongerReports && m_usReportSize < 64 ? 64 : m_usReportSize))
+ 	{
+ 		CLogger::Get ()->Write (FromUSBPad, LogError, "Cannot configure HID device");
+ 
+@@ -85,14 +89,36 @@ void CUSBGamePadDevice::RegisterStatusHandler (TGamePadStatusHandler *pStatusHan
+ 
+ void CUSBGamePadDevice::ReportHandler (const u8 *pReport, unsigned nReportSize)
+ {
++	// PiPSX: the first changes of each pad go to the log, to see its buttons
++	if (pReport != 0 && m_nRawLogged < 300 && nReportSize > 0)
++	{
++		unsigned n = nReportSize < sizeof m_RawLast[0] ? nReportSize : sizeof m_RawLast[0];
++		unsigned k = pReport[0] & 3;
++		if (n != m_nRawLastSize[k] || memcmp (pReport, m_RawLast[k], n) != 0)
++		{
++			char Text[3 * sizeof m_RawLast[0] + 1];
++			for (unsigned i = 0; i < n; i++)
++			{
++				static const char Hex[] = "0123456789abcdef";
++				Text[3 * i] = Hex[pReport[i] >> 4]; Text[3 * i + 1] = Hex[pReport[i] & 15]; Text[3 * i + 2] = ' ';
++			}
++			Text[3 * n] = '\0';
++			CLogger::Get ()->Write (FromUSBPad, LogNotice, "pad %u raw (%u bytes, expected %u): %s",
++						m_nDeviceNumber, nReportSize, (unsigned) m_usReportSize, Text);
++			memcpy (m_RawLast[k], pReport, n);
++			m_nRawLastSize[k] = n;
++			m_nRawLogged++;
++		}
++	}
++
++	// PiPSX: a report longer than the descriptor says is still read (only its start counts)
+ 	if (   pReport != 0
+-	    && nReportSize == m_usReportSize
++	    && (nReportSize == m_usReportSize || (m_bLongerReports && nReportSize > m_usReportSize))
+ 	    && m_pStatusHandler != 0)
+ 	{
+-		//debug_hexdump (pReport, m_usReportSize, FromUSBPad);
+ 
+ 		DecodeReport (pReport);
+ 
+-		(*m_pStatusHandler) (m_nDeviceNumber-1, &m_State);
++		(*m_pStatusHandler) ((m_nDeviceNumber-1) | (m_nSubPad << 8), &m_State);
+ 	}
+ }
+diff --git a/lib/usb/usbgamepadstandard.cpp b/lib/usb/usbgamepadstandard.cpp
+index 6ca60f90..a3525ccc 100644
+--- a/lib/usb/usbgamepadstandard.cpp
++++ b/lib/usb/usbgamepadstandard.cpp
+@@ -82,7 +82,8 @@ CUSBGamePadStandardDevice::CUSBGamePadStandardDevice (CUSBFunction *pFunction,
+ :	CUSBGamePadDevice (pFunction),
+ 	m_bAutoStartRequest (bAutoStartRequest),
+ 	m_pHIDReportDescriptor (0),
+-	m_usReportDescriptorLength (0)
++	m_usReportDescriptorLength (0),
++	m_nTwinID (0)
+ {
+ }
+ 
+@@ -117,10 +118,39 @@ boolean CUSBGamePadStandardDevice::Configure (void)
+ 
+ 		return FALSE;
+ 	}
+-	//debug_hexdump (m_pHIDReportDescriptor, m_usReportDescriptorLength, FromUSBPadStd);
++	// PiPSX: the report descriptor goes to the log, so unknown pads can be read
++	for (unsigned i = 0; i < m_usReportDescriptorLength; i += 32)
++	{
++		char Text[3 * 32 + 1]; unsigned k = 0;
++		for (unsigned j = i; j < m_usReportDescriptorLength && j < i + 32; j++)
++		{
++			static const char Hex[] = "0123456789abcdef";
++			Text[k++] = Hex[m_pHIDReportDescriptor[j] >> 4]; Text[k++] = Hex[m_pHIDReportDescriptor[j] & 15]; Text[k++] = ' ';
++		}
++		Text[k] = '\0';
++		CLogger::Get ()->Write (FromUSBPadStd, LogNotice, "descriptor %u: %s", i, Text);
++	}
++
++	// PiPSX: a twin adapter ("Twin USB Joystick"): two pads described twice the same,
++	// only with another report ID. The second pad is read with the first one's layout.
++	if (m_usReportDescriptorLength >= 16 && m_usReportDescriptorLength % 2 == 0)
++	{
++		unsigned nHalf = m_usReportDescriptorLength / 2, nDiff = 0, nAt = 0;
++		for (unsigned i = 0; i < nHalf; i++)
++			if (m_pHIDReportDescriptor[i] != m_pHIDReportDescriptor[nHalf + i]) { nDiff++; nAt = i; }
++		if (   nDiff == 1 && nAt > 0 && m_pHIDReportDescriptor[nAt - 1] == 0x85
++		    && m_pHIDReportDescriptor[nAt] != 0 && m_pHIDReportDescriptor[nHalf + nAt] != 0)
++		{
++			m_nTwinID = m_pHIDReportDescriptor[nHalf + nAt];
++			CLogger::Get ()->Write (FromUSBPadStd, LogNotice, "two pads in one: report IDs %u and %u",
++						(unsigned) m_pHIDReportDescriptor[nAt], m_nTwinID);
++		}
++	}
+ 
+ 	u8 ReportBuffer[100] = {0};
+ 	DecodeReport (ReportBuffer);
++	m_SubState[0] = m_SubState[1] = m_State;
++	m_nSubPad = 0;
+ 
+ 	// ignoring unsupported HID interface
+ 	if (   m_State.naxes    == 0
+@@ -131,6 +161,7 @@ boolean CUSBGamePadStandardDevice::Configure (void)
+ 	}
+ 
+ 	assert (m_usReportSize != 0);
++	m_bLongerReports = TRUE;
+ 	if (!CUSBGamePadDevice::Configure ())
+ 	{
+ 		CLogger::Get ()->Write (FromUSBPadStd, LogError, "Cannot configure gamepad device");
+@@ -149,6 +180,8 @@ void CUSBGamePadStandardDevice::DecodeReport (const u8 *pReportBuffer)
+ 	s32 lmax = UNDEFINED, lmin = UNDEFINED, pmin = UNDEFINED, pmax = UNDEFINED;
+ 	s32 naxes = 0, nhats = 0;
+ 	u32 id = 0;
++	s32 usages[16]; unsigned nusages = 0;	// PiPSX
++	s32 axusage[MAX_AXIS] = {0};
+ 	enum
+ 	{
+ 		None,
+@@ -195,12 +228,26 @@ void CUSBGamePadStandardDevice::DecodeReport (const u8 *pReportBuffer)
+ 			if (id != 0)
+ 				break;
+ 			id = BitGetUnsigned(pReportBuffer, 0, 8);
++			unsigned nSub = 0;
+ 			if (id != 0 && (int) id != arg)
+-				return;
++			{
++				if (m_nTwinID == 0 || id != m_nTwinID)
++					return;
++				nSub = 1;			// PiPSX: the second pad of a twin adapter
++			}
++			if (nSub != m_nSubPad)
++			{
++				m_SubState[m_nSubPad] = m_State;
++				m_State = m_SubState[nSub];
++				m_nSubPad = nSub;
++			}
+ 			id = arg;
+ 			offset = 8;
+ 		}
+ 
++		if ((item & 0xFC) == HID_USAGE && nusages < sizeof usages / sizeof usages[0])
++			usages[nusages++] = arg;		// PiPSX: which axis is which
++
+ 		switch(item & 0xFC)
+ 		{
+ 		case HID_USAGE_PAGE:
+@@ -267,6 +314,7 @@ void CUSBGamePadStandardDevice::DecodeReport (const u8 *pReportBuffer)
+ 							BitGetSigned(pReportBuffer, offset + i * size, size) :
+ 							BitGetUnsigned(pReportBuffer, offset + i * size, size);
+ 
++						if (naxes < MAX_AXIS) axusage[naxes] = i < nusages ? usages[i] : 0;
+ 						m_State.axes[naxes++].value = value;
+ 					}
+ 
+@@ -293,11 +341,33 @@ void CUSBGamePadStandardDevice::DecodeReport (const u8 *pReportBuffer)
+ 		case HID_OUTPUT:
+ 			break;
+ 		}
++		if ((item & 0xFC) == HID_INPUT || (item & 0xFC) == 0x90 || (item & 0xFC) == 0xB0 || (item & 0xFC) == 0xA0 || (item & 0xFC) == 0xC0)
++			nusages = 0;			// a main item ends the local usages
+ 	}
+ 
+ 	m_State.naxes = naxes;
+ 	m_State.nhats = nhats;
+ 
++	// PiPSX: X and Y (the left stick, or the cross on simple pads) first, the others after them
++	{
++		int ix = -1, iy = -1;
++		for (int i = 0; i < naxes && i < MAX_AXIS; i++)
++		{
++			if (axusage[i] == HID_USAGE_X && ix < 0) ix = i;
++			if (axusage[i] == HID_USAGE_Y && iy < 0) iy = i;
++		}
++		if (ix >= 0 && iy >= 0 && (ix != 0 || iy != 1))
++		{
++			__typeof__ (m_State.axes[0]) Copy[MAX_AXIS];
++			int n = 0;
++			Copy[n++] = m_State.axes[ix];
++			Copy[n++] = m_State.axes[iy];
++			for (int i = 0; i < naxes && i < MAX_AXIS; i++)
++				if (i != ix && i != iy) Copy[n++] = m_State.axes[i];
++			for (int i = 0; i < n; i++) m_State.axes[i] = Copy[i];
++		}
++	}
++
+ 	m_usReportSize = (offset + 7) / 8;
+ }
+ 
