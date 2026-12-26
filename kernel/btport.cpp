@@ -7,6 +7,7 @@
 #include "../core/pad.h"
 #include <circle/bcm2835int.h>
 #include <circle/bcmpropertytags.h>
+#include <circle/gpiopin.h>
 #include <circle/machineinfo.h>
 #include <circle/string.h>
 #include <circle/synchronize.h>
@@ -29,6 +30,17 @@ void bt_take_uart (void)
 
 int bt_gpio (uint32_t nGPIO, uint32_t nState)
 {
+#if RASPPI == 3
+	// the Zero 2 W has no chip for more lines: there they are pins of the processor itself
+	if (CMachineInfo::Get ()->GetMachineModel () == MachineModelZero2W)
+	{
+		static CGPIOPin *s_pPin[2];		// 128: Bluetooth on, 129: WLAN on
+		unsigned n = nGPIO & 1;
+		if (!s_pPin[n]) s_pPin[n] = new CGPIOPin (42 - n, GPIOModeOutput);
+		s_pPin[n]->Write (nState ? HIGH : LOW);
+		return 0;
+	}
+#endif
 	struct { TPropertyTag Tag; u32 nGPIO, nDirection, nPolarity, nTermEnable, nTermPullUp, nState; } PACKED Config;
 	memset (&Config, 0, sizeof Config);
 	Config.nGPIO = nGPIO;

@@ -24,13 +24,20 @@
 #define W MENU_W
 #define H MENU_H_
 
+#ifdef PX_SLOW                                          /* Pi 3, Zero 2 W: the level "low" */
+#define FIRST_RES 0
+#define FIRST_TEXTURE 0
+#else
+#define FIRST_RES 1
+#define FIRST_TEXTURE 1
+#endif
 static const px_options defaults = {
     .language = 1, .sound = SND_AUTO, .volume = 8, .shape = SHAPE_AUTO, .border = 0, .follow = 1, .bluetooth = 1,
-    .res = 1, .steady = 2, .texture = 1, .colors = 1, .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0
+    .res = FIRST_RES, .steady = 2, .texture = FIRST_TEXTURE, .colors = 1, .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0
 };
 px_options options = {
     .language = 1, .sound = SND_AUTO, .volume = 8, .shape = SHAPE_AUTO, .border = 0, .follow = 1, .bluetooth = 1,
-    .res = 1, .steady = 2, .texture = 1, .colors = 1, .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0
+    .res = FIRST_RES, .steady = 2, .texture = FIRST_TEXTURE, .colors = 1, .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0
 };
 
 /* ---------------- sys/pipsx.ini ---------------- */

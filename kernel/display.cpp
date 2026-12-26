@@ -10,6 +10,7 @@
 #include <circle/bcmpropertytags.h>
 #include <arm_neon.h>
 #include <circle/alloc.h>
+#include <circle/koptions.h>
 #include <circle/font.h>
 #include <circle/logger.h>
 #include <circle/synchronize.h>
@@ -96,6 +97,12 @@ bool CDisplayPC::Initialize (void)
 	while (m_nWidth > 1920 || m_nHeight > 1200) { m_nWidth /= 2; m_nHeight /= 2; }	// the GPU does the rest
 	m_nWidth &= ~3u;
 	m_nHeight &= ~1u;
+#if RASPPI == 3
+	// a slower processor: up to 1366 points wide, the GPU enlarges it to the whole screen
+	if (m_nWidth > 1366) { m_nWidth = m_nWidth * 2 / 3 & ~3u; m_nHeight = m_nHeight * 2 / 3 & ~1u; }
+#endif
+	const bool bOnePage = CKernelOptions::Get ()->GetAppOptionDecimal ("onepage", 0) == 1;	// QEMU shows the first page only
+	if (bOnePage) m_nBaseRate = 1;				// and has no picture unit to ask
 	// the GPU may have too little memory for this: then smaller
 	bool bOK = false;
 	for (unsigned nTry = 0; nTry < 9 && !bOK; nTry++)
@@ -104,11 +111,7 @@ bool CDisplayPC::Initialize (void)
 		if (nTry == 6) { m_nWidth = 640; m_nHeight = 480; }
 		// DOS draws 70 pictures a second: at 50 Hz two of them can wait for
 		// the monitor while a third one is still shown
-#if RASPPI == 3
-		m_nPages = 1;			// QEMU shows the first page only
-#else
-		m_nPages = 4 - nTry % 3;
-#endif
+		m_nPages = bOnePage ? 1 : 4 - nTry % 3;
 		m_pFrameBuffer = new CBcmFrameBuffer (m_nWidth, m_nHeight, 32, m_nWidth, m_nHeight * m_nPages);
 		bOK =    m_pFrameBuffer->Initialize ()
 		      && m_pFrameBuffer->GetWidth () == m_nWidth && m_pFrameBuffer->GetHeight () == m_nHeight
@@ -157,18 +160,18 @@ u32 *CDisplayPC::CopyPicture (unsigned *pWidth, unsigned *pHeight) const
 
 // ---------------- the rate of the monitor while it runs (Pi 4) ----------------
 
-#if RASPPI == 4
-
 // The first HDMI socket; names as in Linux, vc4_regs.h and vc4_hdmi_regs.h. Its
 // registers must not be read while its clocks stand still: so only when the
 // picture unit is seen moving.
 #define HVS_DISPSTAT1	(ARM_IO_BASE + 0x400058)	// bits 0-11: the line
+#if RASPPI == 4
 #define PV_HORZB	(ARM_IO_BASE + 0x20A010)	// front gap, width; both in clocks
 #define HDMI_HORZA	(ARM_IO_BASE + 0xF007E4)	// front gap 16-28, width 0-12
 #define HDMI_HORZB	(ARM_IO_BASE + 0xF007E8)	// back gap 16-27, sync 0-11
 #define HDMI_PKT_CONFIG	(ARM_IO_BASE + 0xF007BC)
 #define HDMI_PKT_STATUS	(ARM_IO_BASE + 0xF007C4)
 #define HDMI_AVI	(ARM_IO_BASE + 0xF01B48)	// which TV mode it is
+#endif
 
 // in thousandths of Hz, over some pictures; 0: there is no picture
 static unsigned MeasureRate (unsigned nPictures)
@@ -229,7 +232,7 @@ void CDisplayPC::Watch (void)
 	if (m_nBaseRate < 20000 || t - s_nLast < 4000) return;
 	unsigned nGap = t - s_nLast;
 	s_nLast = t;
-	unsigned nFrame = read32 (HVS_DISPSTAT1) >> 14 & 63;	// counts the pictures
+	unsigned nFrame = read32 (HVS_DISPSTAT1) >> (RASPPI == 3 ? 12 : 14) & 63;	// counts the pictures
 	if (read32 (HVS_DISPSTAT) & HVS_UNDERRUN) { write32 (HVS_DISPSTAT, HVS_UNDERRUN); if (s_bStarted) s_nUnder++; }
 	if (!s_bStarted || nGap > 500000) { s_bStarted = true; s_nFrame = nFrame; s_nCount = 0; s_nSecond = t; return; }
 	s_nCount += (nFrame - s_nFrame) & 63;
@@ -259,6 +262,8 @@ void CDisplayPC::Measure (void)
 	if (!m_nBaseRate) { m_nBaseRate = 1; CLogger::Get ()->Write ("display", LogNotice, "rate not measured"); }
 	CLogger::Get ()->Write ("display", LogNotice, "monitor at %u.%03u Hz", m_nBaseRate / 1000, m_nBaseRate % 1000);
 }
+
+#if RASPPI == 4
 
 unsigned CDisplayPC::Follow (unsigned nRate)
 {
@@ -325,11 +330,6 @@ unsigned CDisplayPC::Follow (unsigned nRate)
 #else
 
 unsigned CDisplayPC::Follow (unsigned nRate) { return 0; }
-void CDisplayPC::WaitShown (void) { }
-bool CDisplayPC::IsShown (void) { return true; }
-void CDisplayPC::Measure (void) { }
-void CDisplayPC::Flipped (void) { }
-void CDisplayPC::Watch (void) { }
 
 #endif
 

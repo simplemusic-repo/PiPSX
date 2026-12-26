@@ -1,0 +1,25 @@
+diff --git a/addon/SDCard/mmchost.cpp b/addon/SDCard/mmchost.cpp
+index 16700840..6df8cd88 100644
+--- a/addon/SDCard/mmchost.cpp
++++ b/addon/SDCard/mmchost.cpp
+@@ -17,6 +17,7 @@
+ // You should have received a copy of the GNU General Public License
+ // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ //
++#include <circle/timer.h>
+ #include <circle/sysconfig.h>
+ #ifdef USE_SDHOST
+ 
+@@ -109,9 +110,12 @@ void CMMCHost::RequestSync (mmc_request *pRequest)
+ 
+ 	Request (pRequest);
+ 
++	extern void (*g_pSDCardWait) (void);		// PiPSX: see emmc.cpp
++	unsigned nStart = CTimer::GetClockTicks ();
+ 	do
+ 	{
+ 		DataMemBarrier ();
++		if (g_pSDCardWait && CTimer::GetClockTicks () - nStart >= 20 * (CLOCKHZ / 1000000)) (*g_pSDCardWait) ();
+ 	}
+ 	while (!pRequest->done);
+ }

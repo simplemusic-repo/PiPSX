@@ -8,6 +8,9 @@
 #include <circle/multicore.h>
 #include <circle/timer.h>
 #include "files.h"
+extern "C" {
+#include "../core/psx.h"
+}
 #include "../core/menu.h"
 #include <circle/string.h>
 #include <circle/util.h>
@@ -20,7 +23,8 @@
 // already runs, then the card is left alone.
 #define UNIT	(128 * 1024)	// read at once
 #define BLOCK	(4 * 1024 * 1024)	// taken from the memory at once and never given back, only used again
-#define KEEP	(320ul * 1024 * 1024)	// stays free for everything else
+// stays free for everything else, once a game runs: other resolutions, saved states, the network
+#define KEEP	(CMemorySystem::Get ()->GetMemSize () < 0x28000000 ? 72ul * 1024 * 1024 : 160ul * 1024 * 1024)
 struct TCache
 {
 	FIL File;			// its own, so that nobody else moves its position
@@ -204,10 +208,11 @@ void FilesThread (void *)
 			FilesSync ();			// memory cards: soon
 			if (menu_is_open () || ++s_nTurn % 5 == 0) FilesFlushLog ();
 		}
-		s_nLoading = LoadUnit ();
+		// while a game starts, the card belongs to it; its memory is taken first, too
+		s_nLoading = psx_doing () == DO_START ? 1 : LoadUnit ();
 		px_go ();
 		// most of the time belongs to the others
-		px_sleep_ms (s_nLoading ? 4 : 50);
+		px_sleep_ms (!s_nLoading ? 50 : RASPPI == 3 ? 12 : 4);		// on the Pi 3 the card also costs core 0 time
 	}
 }
 
