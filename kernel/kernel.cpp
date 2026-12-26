@@ -1,6 +1,7 @@
 //
 // kernel.cpp
 //
+#include <circle/bcmpropertytags.h>
 #include "kernel.h"
 #include "storage.h"
 #include "threads.h"
@@ -345,6 +346,7 @@ void CKernel::MainLoop (void)
 			if (!s_bMessage && !s_bFatal) m_Display.Update ();
 		}
 		if (bFollow) FollowRate ();
+		m_Display.Watch ();
 		if (s_bMessage)
 		{
 			Message (s_Title, s_Text);
@@ -376,6 +378,23 @@ void CKernel::MainLoop (void)
 				m_Logger.Write (From, LogNotice, "speed %d %%, %d fps, cores %d %d %d %%, %u MHz, %u C%s, longest: console %u ms, core 0 %u ms; pictures %u ms late at most, %u missed; %s", nSpeed, psx_fps (),
 						px_busy (1), px_busy (2), px_busy (3),
 						m_CPUThrottle.GetClockRate () / 1000000, m_CPUThrottle.GetTemperature (), psx_corners (), psx_longest () / 1000, nLongest / 1000, nBehind / 1000, nMissed, psx_pauses ());
+				CBcmPropertyTags Tags;			// too little power makes monitors flicker, too
+				TPropertyTagSimple Power;
+				Power.nValue = 0xFFFF;			// and forget what was
+				static u32 s_nPower;
+				static u32 s_nCore;
+				TPropertyTagClockRate Clock;
+				Clock.nClockId = CLOCK_ID_CORE;
+				if (Tags.GetTag (PROPTAG_GET_CLOCK_RATE, &Clock, sizeof Clock, 4) && Clock.nRate / 1000000 != s_nCore)
+				{
+					s_nCore = Clock.nRate / 1000000;
+					m_Logger.Write (From, LogNotice, "graphics clock %u MHz", s_nCore);
+				}
+				if (Tags.GetTag (PROPTAG_GET_THROTTLED, &Power, sizeof Power, 4) && Power.nValue != s_nPower)
+				{
+					s_nPower = Power.nValue;
+					m_Logger.Write (From, LogNotice, "power supply: %s (%05x)", s_nPower & 0x10001 ? "voltage too low" : s_nPower ? "processor slowed down" : "fine", s_nPower);
+				}
 				if (FilesLoading ()) m_Logger.Write (From, LogNotice, "%d MB of the game are in memory", FilesLoading () - 1);
 				nLongest = 0;
 			}

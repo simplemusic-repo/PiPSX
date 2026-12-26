@@ -199,7 +199,27 @@ unsigned px_lines;                          /* of the console, in the next pictu
 
 static int lowered;                         /* the resolution is too much for this game: so many steps less */
 
-void fine_picture(const uint32_t *p, unsigned pitch, unsigned w, unsigned h) { px_lines = fine_lines; px_picture(p, pitch, w, h); }
+/* For the log: did the whole picture turn black from one to the next? Then it came from
+   here; if the monitor does it alone, nothing is said. A look at some points is enough. */
+static void
+look(const uint32_t *p, unsigned pitch, unsigned w, unsigned h, const char *who)
+{
+    static unsigned bright, black, told;
+    unsigned sum = 0, n = 0;
+    for (unsigned y = h / 32; y < h; y += h / 16 + 1)
+        for (unsigned x = w / 64; x < w; x += w / 32 + 1, n++) sum += p[(size_t) y * pitch + x] >> 8 & 255;
+    sum = n ? sum / n : 0;
+    if (sum < 2) {
+        if (!black && bright > 16 && told < 60) { told++; px_log("the picture turned black (%s, %ux%u, before %u)", who, w, h, bright); }
+        black++;
+    } else {
+        if (black && bright > 16 && told < 60 && black < 100) px_log("the picture is back after %u black ones", black);
+        black = 0;
+        bright = sum;
+    }
+}
+
+void fine_picture(const uint32_t *p, unsigned pitch, unsigned w, unsigned h) { look(p, pitch, w, h, "improved"); px_lines = fine_lines; px_picture(p, pitch, w, h); }
 void fine_wait(void) { px_wait(); }
 void fine_go(void)   { px_go(); }
 void fine_wake(void) { px_wake(); }
@@ -258,7 +278,7 @@ video(const void *data, unsigned w, unsigned h, size_t pitch)
 {
     if (!data || data == RETRO_HW_FRAME_BUFFER_VALID || !w || !h || w > 1024 || h > 512) return;
     if (fine_shown) fine_shown = 0;         /* the improved one is there already */
-    else { px_lines = h; px_picture(data, pitch / 4, w, h); }
+    else { look(data, pitch / 4, w, h, "original"); px_lines = h; px_picture(data, pitch / 4, w, h); }
     if (!last) last = malloc(1024 * 512 * 4);
     last_w = w;
     last_h = h;
@@ -533,7 +553,9 @@ psx_main(void *unused)
         if (audio_status) {
             /* Pictures are left out only when it really is too slow. How much sound is waiting
                says nothing: it is fetched in larger pieces, and after the menu it is empty. */
-            int late = px_micros() > next + 30000;
+            static int behind;                  /* a single delay is caught up again: only if it lasts */
+            behind = px_micros() > next + 30000 ? behind + 1 : 0;
+            int late = behind > 10;
             audio_status(true, late ? 0 : 100, late);
         }
         fine_frame();

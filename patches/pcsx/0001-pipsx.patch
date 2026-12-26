@@ -429,7 +429,7 @@ index a8e5e93..e24a7d0 100644
    if (gpu.state.enhancement_active) {
      if (state_changed) {
 diff --git a/plugins/gpulib/gpu.c b/plugins/gpulib/gpu.c
-index 4ffc813..3cb66cd 100644
+index 4ffc813..0b5a8b3 100644
 --- a/plugins/gpulib/gpu.c
 +++ b/plugins/gpulib/gpu.c
 @@ -18,6 +18,7 @@
@@ -440,7 +440,7 @@ index 4ffc813..3cb66cd 100644
  
  #ifndef ARRAY_SIZE
  #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
-@@ -40,6 +41,12 @@ static void sync_renderer(struct psx_gpu *gpu)
+@@ -40,6 +41,17 @@ static void sync_renderer(struct psx_gpu *gpu)
      renderer_flush_queues();
  }
  
@@ -450,10 +450,39 @@ index 4ffc813..3cb66cd 100644
 +  return gpu.vram;
 +}
 +
++// The buffer that is shown now belongs to a skipped frame and is only cleared: when
++// the game stops for a moment, or shows it again, the old picture stays instead of
++// a black one, until something is drawn there.
++static int hollow;
++
  static void sync_renderer_ecmds(struct psx_gpu *gpu)
  {
    if (gpu_async_enabled(gpu))
-@@ -694,7 +701,10 @@ int do_vram_copy(uint16_t *vram, const uint32_t *ex_regs, const uint32_t *params
+@@ -418,6 +430,7 @@ void GPUwriteStatus(uint32_t data)
+         gpu.state.fb_dirty = 0;
+         gpu.screen.src_x = src_x;
+         gpu.screen.src_y = src_y;
++        hollow = gpu.frameskip.set && ((gpu.frameskip.active && gpu.frameskip.allow) || (hollow && !changed));
+         check_draw_to_display(&gpu);
+         if (gpu.frameskip.set) {
+           uint32_t flip_delay = frame - gpu.frameskip.last_flip_frame;
+@@ -624,6 +637,7 @@ static void finish_vram_transfer(struct psx_gpu *gpu, int is_read, int is_async)
+       gpu->dma_start.x, gpu->dma_start.y, gpu->dma_start.w, gpu->dma_start.h,
+       gpu->screen.src_x, gpu->screen.src_y, gpu->screen.hres, gpu->screen.vres, intersect);
+     gpu->state.fb_dirty_display_area |= intersect;
++    if (intersect) hollow = 0;
+     gpu->state.fb_dirty = 1;
+     if (!is_async)
+       renderer_update_caches(gpu->dma_start.x, gpu->dma_start.y,
+@@ -649,6 +663,7 @@ int do_vram_copy_pre(struct psx_gpu *gpu, const uint32_t *params, int *cpu_cycle
+ 
+   intersect = check_screen_intersect(gpu, dx, dy, w, h);
+   gpu->state.fb_dirty_display_area |= intersect;
++  if (intersect) hollow = 0;
+   gpu->state.fb_dirty = 1;
+   return 1;
+ }
+@@ -694,7 +709,10 @@ int do_vram_copy(uint16_t *vram, const uint32_t *ex_regs, const uint32_t *params
      }
    }
  
@@ -464,8 +493,26 @@ index 4ffc813..3cb66cd 100644
    return 4;
  }
  
+@@ -919,6 +937,8 @@ static noinline int do_cmd_buffer(struct psx_gpu *gpu, uint32_t *data, int count
+     check_draw_to_display(gpu);
+ 
+   gpu->state.fb_dirty_display_area |= vram_dirty & gpu->state.draw_display_intersect;
++  if (vram_dirty & gpu->state.draw_display_intersect)
++    hollow = 0;
+   gpu->state.fb_dirty |= vram_dirty;
+ 
+   return count - pos;
+@@ -1162,7 +1182,7 @@ static void GPUupdateLace(void)
+     return;
+ 
+   if (gpu.frameskip.set) {
+-    if (!gpu.frameskip.frame_ready)
++    if (hollow || !gpu.frameskip.frame_ready)
+       return;
+     gpu.frameskip.frame_ready = 0;
+   }
 diff --git a/plugins/gpulib/gpu_async.c b/plugins/gpulib/gpu_async.c
-index b3c2c8a..745c916 100644
+index b3c2c8a..fc8e9d0 100644
 --- a/plugins/gpulib/gpu_async.c
 +++ b/plugins/gpulib/gpu_async.c
 @@ -17,6 +17,7 @@
@@ -485,7 +532,27 @@ index b3c2c8a..745c916 100644
    BARRIER();
    WRPOS(agpu->pos_added, pos_added);
    return ret;
-@@ -255,8 +258,10 @@ int gpu_async_do_cmd_list(struct psx_gpu *gpu, const uint32_t *list_data, int li
+@@ -238,6 +241,19 @@ int gpu_async_do_cmd_list(struct psx_gpu *gpu, const uint32_t *list_data, int li
+   uint32_t pos_added;
+ 
+   assert(agpu);
++  if (unlikely(agpu->delayed_flip.src_x != -1)) {
++    // after a skipped frame the next one is drawn where the delayed one still
++    // waits to be shown: so show it before its area is cleared
++    for (; pos < list_len; pos++) {
++      cmd = LE32TOH(list_data[pos]) >> 24;
++      if (cmd >= 2 && (cmd & 0xe0) != 0xe0)
++        break;
++    }
++    if (pos < list_len)
++      gpu_async_try_delayed_flip(gpu, 1);
++    pos = 0;
++    cmd = -1;
++  }
+   pos_added = agpu->pos_added;
+   if (RDPOS(agpu->idle) && pos_added == RDPOS(agpu->pos_used)) {
+     // do the cheap stuff directly to avoid thread wakeup/sync
+@@ -255,8 +271,10 @@ int gpu_async_do_cmd_list(struct psx_gpu *gpu, const uint32_t *list_data, int li
          add_draw_area_e(agpu, pos_added, 0, gpu->ex_regs);
      }
      pos_handled = pos;
@@ -497,7 +564,7 @@ index b3c2c8a..745c916 100644
    }
  
    for (; pos < list_len; pos += len)
-@@ -400,6 +405,8 @@ int gpu_async_do_cmd_list(struct psx_gpu *gpu, const uint32_t *list_data, int li
+@@ -400,6 +418,8 @@ int gpu_async_do_cmd_list(struct psx_gpu *gpu, const uint32_t *list_data, int li
        if (!skip) {
          int added = dst_can_add = do_add_pos(agpu, list, len, &pos_added);
          pos_handled += added;
@@ -506,7 +573,7 @@ index b3c2c8a..745c916 100644
        }
        else
          pos_handled += len;
-@@ -488,6 +495,7 @@ static STRHEAD_RET_TYPE gpu_async_thread(void *unused)
+@@ -488,6 +508,7 @@ static STRHEAD_RET_TYPE gpu_async_thread(void *unused)
      int pos = agpu->pos_used & AGPU_BUF_MASK;
      int done, cycles_dummy = 0, cmd = -1;
      assert(len >= 0);
@@ -514,7 +581,7 @@ index b3c2c8a..745c916 100644
      if (len == 0 && !renderer_dirty) {
        switch (agpu->wait_mode) {
          case waitmode_full:
-@@ -518,6 +526,10 @@ static STRHEAD_RET_TYPE gpu_async_thread(void *unused)
+@@ -518,6 +539,10 @@ static STRHEAD_RET_TYPE gpu_async_thread(void *unused)
      done = renderer_do_cmd_list(agpu->cmd_buffer + pos, len, agpu->ex_regs,
               &cycles_dummy, &cycles_dummy, &cmd);
      renderer_dirty |= done;
@@ -525,6 +592,15 @@ index b3c2c8a..745c916 100644
      if (done != len) {
        const void *list = agpu->cmd_buffer + pos + done;
        switch (cmd) {
+@@ -803,7 +828,7 @@ void gpu_async_try_delayed_flip(struct psx_gpu *gpu, int force)
+ 
+   if (!agpu || agpu->delayed_flip.src_x == -1)
+     return;
+-  check_ret = calc_scanout_wait(gpu, gpu->screen.src_x, gpu->screen.src_y, &target);
++  check_ret = calc_scanout_wait(gpu, agpu->delayed_flip.src_x, agpu->delayed_flip.src_y, &target);
+   if (force) {
+     do_scanout_wait(gpu, check_ret, target);
+     check_ret = 0;
 diff --git a/plugins/gpulib/vout_pl.c b/plugins/gpulib/vout_pl.c
 index feb6389..65d1dfe 100644
 --- a/plugins/gpulib/vout_pl.c

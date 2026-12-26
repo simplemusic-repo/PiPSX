@@ -35,6 +35,7 @@ public:
 	// start. Returns the new rate, 0: not possible.
 	unsigned Follow (unsigned nRate);
 	void Measure (void);			// the rate the monitor runs at, once
+	void Watch (void);			// for the log: is the signal steady?
 	unsigned BaseRate (void) const { return m_nBaseRate; }
 	bool CanShow (unsigned nRate) const;	// not too slow for the monitor
 	unsigned MonitorId (void) const;	// 0: not known

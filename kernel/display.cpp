@@ -217,6 +217,34 @@ bool CDisplayPC::IsShown (void)
 	return bShown;
 }
 
+// For the log: does the picture unit itself lose pictures? Underrun: the memory was too
+// busy, the rest of a picture stays black. Pictures missing: the signal stopped.
+#define HVS_DISPSTAT	(ARM_IO_BASE + 0x400004)
+#define HVS_UNDERRUN	(1u << 17)				// of channel 1, vc4_regs.h; stays until written
+void CDisplayPC::Watch (void)
+{
+	static unsigned s_nLast, s_nSecond, s_nCount, s_nUnder, s_nTold, s_nFrame;
+	static bool s_bStarted;
+	unsigned t = CTimer::GetClockTicks ();
+	if (m_nBaseRate < 20000 || t - s_nLast < 4000) return;
+	unsigned nGap = t - s_nLast;
+	s_nLast = t;
+	unsigned nFrame = read32 (HVS_DISPSTAT1) >> 14 & 63;	// counts the pictures
+	if (read32 (HVS_DISPSTAT) & HVS_UNDERRUN) { write32 (HVS_DISPSTAT, HVS_UNDERRUN); if (s_bStarted) s_nUnder++; }
+	if (!s_bStarted || nGap > 500000) { s_bStarted = true; s_nFrame = nFrame; s_nCount = 0; s_nSecond = t; return; }
+	s_nCount += (nFrame - s_nFrame) & 63;
+	s_nFrame = nFrame;
+	if (t - s_nSecond < 1000000) return;
+	unsigned nWant = (u64) m_nBaseRate * (t - s_nSecond) / 1000000000;
+	if ((s_nUnder || (s_nCount && (s_nCount + 2 < nWant || s_nCount > nWant + 3))) && s_nTold < 60)
+	{
+		s_nTold++;
+		CLogger::Get ()->Write ("display", LogNotice, "monitor: %u pictures instead of %u, %u underruns", s_nCount, nWant, s_nUnder);
+	}
+	s_nCount = s_nUnder = 0;
+	s_nSecond = t;
+}
+
 void CDisplayPC::Flipped (void)
 {
 	if (m_nBaseRate < 20000) return;
@@ -301,6 +329,7 @@ void CDisplayPC::WaitShown (void) { }
 bool CDisplayPC::IsShown (void) { return true; }
 void CDisplayPC::Measure (void) { }
 void CDisplayPC::Flipped (void) { }
+void CDisplayPC::Watch (void) { }
 
 #endif
 
