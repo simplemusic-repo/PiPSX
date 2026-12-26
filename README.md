@@ -4,7 +4,7 @@
 <p align="center"><i>All four processor cores, no Linux underneath</i></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-v0.12-2b6cb0" alt="v0.07">
+<img src="https://img.shields.io/badge/version-v0.12-2b6cb0" alt="Version">
 <img src="https://img.shields.io/badge/Raspberry%20Pi-4%20%2F%20400-c51a4a" alt="Raspberry Pi 4 / 400">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL%203-3c873a" alt="GPL 3"></a>
 </p>
@@ -15,17 +15,25 @@ from [PCSX-ReARMed](https://github.com/libretro/pcsx_rearmed), the access to the
 
 > Early stage of development (v0.12). For trying out: runs on a Pi 400, but only few games have been tried so far.
 
-<p align="center"><img src="docs/screens/menu.png" width="48%" alt="The menu"> <img src="docs/screens/game.png" width="48%" alt="The menu during a game"></p>
+<p align="center"><img src="docs/screens/menu.png" width="32%" alt="The games"> <img src="docs/screens/picture.png" width="32%" alt="The settings of the picture"> <img src="docs/screens/game.png" width="32%" alt="The menu during a game"></p>
 
 ## Quick start
 
-1. Write the image `PiPSX v0.12.img` to an SD card, for example with the Raspberry Pi Imager
+1. Download `PiPSX v0.12.zip`, unpack it and write the image to an SD card, for example with the Raspberry Pi Imager.
+   Everything on the card is erased
 2. Put the card into the Pi 4 / 400, connect a monitor to HDMI 0 and a controller, switch on. **At the first start**
    PiPSX makes its data partition **PIPSX** over the whole rest of the card, with all folders. This takes a few seconds
 3. Copy your games to the folder `games`: over the network (see below), or switch off and put the card into the computer
 
-To update a card that is in use already, only replace `kernel8-rpi4.img` on the drive PIPSXBOOT with the one from
-*Update PiPSX v…*. Games and settings stay.
+**To update** a card that is in use already, unpack `Update PiPSX v0.12.zip` and replace `kernel8-rpi4.img` on the drive
+PIPSXBOOT with the one from it. Games, saves and settings stay.
+
+Games and BIOS are **not included**. Use the discs and the console you own.
+Formats: `.cue` + `.bin`, `.chd`, `.pbp`, `.iso`, `.img`, `.ccd`, `.mds`, `.m3u` for several discs, `.exe`.
+
+A BIOS is optional: without one the built-in replacement of PCSX-ReARMed is used, and many games run with it. For
+the best compatibility put the BIOS of your console (512 KB, for example `scph5502.bin`) into the folder `bios`.
+With several files the one that fits the region of the game is taken.
 
 ### Over the network
 
@@ -38,16 +46,9 @@ the Windows Explorer and the Mac Finder:
 Shared are `games`, `bios`, `saves`, `states` and `scr`, for reading and writing, and the log. New games appear in the
 list by themselves.
 
-Games and BIOS are **not included**. Use the discs and the console you own.
-Formats: `.cue` + `.bin`, `.chd`, `.pbp`, `.iso`, `.img`, `.ccd`, `.mds`, `.m3u` for several discs, `.exe`.
-
-A BIOS is optional: without one the built-in replacement of PCSX-ReARMed is used, and many games run with it. For
-the best compatibility put the BIOS of your console (512 KB, for example `scph5502.bin`) into the folder `bios`.
-With several files the one that fits the region of the game is taken.
-
 ## The menu
 
-The **PS / Home button**, **Select + Start** together, or Esc / F12 on a keyboard. Everything can be done with the controller:
+The **PS / Home button**, **Select + Start** together, or Esc / F11 / F12 on a keyboard. Everything can be done with the controller:
 cross chooses (a small arrow: it opens a list), circle or left goes back, L1 / R1 change the area. The menu is in English or German (System, *Language*).
 
 - saved states with a picture, ten for each game; a memory card for each game or one for all
@@ -57,6 +58,8 @@ cross chooses (a small arrow: it opens a list), circle or left goes back, L1 / R
   a controller nobody knows asks for its buttons once
 - sound over HDMI, USB or the jack
 - WLAN: the folders of the card as a network drive and in the browser
+- the game is read into the memory of the Pi while you play: after that the SD card no longer interrupts it
+- *Console, Processor of the console*: faster than the original, for games that were slow on the console itself
 
 Keyboard as player 1: arrows, X C S D = cross circle square triangle, Q R = L1 R1, W E = L2 R2, Enter = Start, Space = Select.
 *Print* makes a screenshot.
@@ -67,12 +70,14 @@ The console rounds every corner to whole points and stretches textures without r
 trembles and bends. PiPSX keeps the corners as they were before the rounding and draws the picture a second time beside
 the original:
 
-- **steady picture**: exact corners, textures right in depth
+- **steady picture**: exact corners, textures right in depth. Slanted walls are drawn as one surface, so that their
+  texture does not creep while you walk; walls right in front of the camera, which many games leave out, are filled
 - **smooth textures**, those of 3D objects or all
 - **full colours** instead of 15 bits with a pattern
 - **2, 3 or 4 times the resolution**
 
-If a game is too much for it, PiPSX lowers the resolution by itself. *Off* shows the picture of the console.
+What is covered by something in front of it is not drawn at all; that saves a lot of work. If a game is still too much,
+PiPSX lowers the resolution by itself. *Off* shows the picture of the console.
 
 ## Four cores
 
@@ -81,20 +86,19 @@ If a game is too much for it, PiPSX lowers the resolution by itself. *Off* shows
 | 0 | USB, picture on the monitor, mixing of the sound, menu, network |
 | 1 | the processor of the PlayStation (recompiler for ARM64); in its pauses it helps with the improved picture |
 | 2 | its graphics, the improved picture |
-| 3 | its sound, reading the disc ahead, compiling, helps with the improved picture |
+| 3 | its sound, reading the game into memory, compiling, helps with the improved picture |
 
 *Picture, Show speed* shows how busy they are.
 
 ## Building
 
-On Linux (x86-64) with `git curl make python3 mtools parted gcc`:
+On Linux (x86-64) with `git curl make python3 mtools parted gcc 7z`:
 
 ```
 scripts/setup.sh          # toolchain, Circle, PCSX-ReARMed, firmware
 scripts/build-kernel.sh
-scripts/make-image.sh     # work/out/PiPSX v0.12.img
+scripts/make-image.sh     # work/out: PiPSX v0.12.zip and Update PiPSX v0.12.zip
 ```
-
 
 ## Licences and thanks
 
