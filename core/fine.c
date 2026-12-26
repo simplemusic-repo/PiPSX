@@ -104,6 +104,15 @@ fine_save(uint32_t at, uint32_t reg)
     stored_t       *t;
     if (f && (t = place(at))) *t = *f;
 }
+void
+fine_take(uint32_t reg, int sx, int sy, float x, float y, float z)
+{
+    static stored_t taken[32];
+    stored_t *t = &taken[reg];
+    t->xy = (uint32_t) (sy & 0xFFFF) << 16 | (sx & 0xFFFF);
+    t->x = x; t->y = y; t->z = z;
+    from[reg] = t;
+}
 
 void fine_frame(void) { frames[++now & 7] = clock_; }
 
@@ -117,6 +126,7 @@ note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
     int      k[4], hits = 0, many = 0;
     uint32_t oldest = frames[(now - 6) & 7];
     size_t   ram = (const char *) list - fine_ram;
+    static int followed;                                /* does it work with this game that they are followed through the memory? */
     if (ram < RAM - 64) {
         const stored_t *t[4];
         for (int i = 0; i < n; i++) {
@@ -124,6 +134,7 @@ note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
             hits += t[i]->z > 0 && t[i]->xy == list[at[i]];
         }
         if (hits == n) {
+            if (followed < 2000) followed += 4;
             for (int i = 0; i < n; i++) { exact_t *e = &exact[(pos + at[i]) & (QUEUE - 1)]; e->x = t[i]->x; e->y = t[i]->y; e->z = t[i]->z; }
             return;
         }
@@ -154,7 +165,10 @@ note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
         if (k[i]) { hits++; best[i] = c[i][0]; }
         if (k[i] > 1) many = 1;
     }
-    if (hits < 2) memset(best, 0, sizeof best);
+    /* Pictures without depth lie at such a place by chance: moved a little, there would be
+       gaps between them. So only if nothing else is known, and then all of them. */
+    if (followed > 0) followed--;
+    if (followed > 200 || hits < n) memset(best, 0, sizeof best);
     else if (many) {
         uint32_t least = ~0u;
         for (int i = 0; i < n; i++)
@@ -384,7 +398,7 @@ need(page_t *p, int u0, int v0, int u1, int v1)
 
 /* ---------------- what has to be drawn ---------------- */
 
-enum { TEXTURE = 1, RAW = 2, SHADED = 4, SMOOTH = 8, DEPTH = 16, HALF = 32, DITHER = 64, QUANT = 128, WINDOW = 256, BOX = 512 };
+enum { TEXTURE = 1, RAW = 2, SHADED = 4, SMOOTH = 8, DEPTH = 16, HALF = 32, DITHER = 64, QUANT = 128, WINDOW = 256, BOX = 512, GROW = 1024 };
 typedef struct {
     int   flags, blend, y0, y1, cx0, cx1;               /* lines y0 .. y1 - 1, columns cx0 .. cx1 - 1 at most */
     uint32_t set, check;                                /* mask bit */
@@ -650,42 +664,71 @@ span(const prim_t *p, int y, int x0, int x1)
     }
 }
 
-/* strips of 16 lines, every other one for each core; -1: all */
-#define STRIP 16
-static void
-draw(const prim_t *p, int part)
+/* Neighbours in space often do not have the same corners along their edge; with exact
+   corners something from behind would show between them now and then. So they get this
+   much larger all around. */
+#define EDGE 0.4f
+
+/* where the triangle is at this height */
+static inline void
+across(const prim_t *p, float y, float *lo, float *hi)
 {
-    for (int y = p->y0; y < p->y1; y++) {
-        if (part >= 0 && (y / STRIP & 1) != part) {
-            y = (y / STRIP + 1) * STRIP - 1;
-            if (part) fine_turn();                      /* the sound works on that core too */
-            continue;
-        }
+    float a = p->xa + (y - p->ya) * p->ac, b = y < p->yb ? p->xa + (y - p->ya) * p->ab : p->xb + (y - p->yb) * p->bc;
+    if (a > b) { float t = a; a = b; b = t; }
+    if (a < *lo) *lo = a;
+    if (b > *hi) *hi = b;
+}
+
+static void
+draw(const prim_t *p, int from, int to)
+{
+    from = imax(from, p->y0);
+    to = imin(to, p->y1);
+    for (int y = from; y < to; y++) {
         int x0 = p->cx0, x1 = p->cx1;
         if (!(p->flags & BOX)) {
-            float a = p->xa + (y - p->ya) * p->ac, b = y < p->yb ? p->xa + (y - p->ya) * p->ab : p->xb + (y - p->yb) * p->bc;
-            if (a > b) { float t = a; a = b; b = t; }
-            if (a > x0) x0 = (int) ceilf(a);
-            if (b < x1) x1 = (int) ceilf(b);
+            float lo = 1e9f, hi = -1e9f;
+            if (p->flags & GROW) {
+                float u = fmaxf(y - EDGE, p->ya), d = fminf(y + EDGE, p->yc);
+                across(p, u, &lo, &hi);
+                across(p, d, &lo, &hi);
+                if (u < p->yb && d > p->yb) across(p, p->yb, &lo, &hi);
+                lo -= EDGE; hi += EDGE;
+            } else across(p, y, &lo, &hi);
+            if (lo > x0) x0 = (int) ceilf(lo);
+            if (hi < x1) x1 = (int) ceilf(hi);
         }
         if (x0 < x1) span(p, y, x0, x1);
     }
 }
 
-static volatile unsigned job, job_done;
-static int helper;
+/* The picture is drawn in strips of 16 lines; each core takes the next one that is left.
+   ticket: the first strip after the end above, the next one below; in one number, so
+   that nobody mixes up two batches. */
+#define STRIP 16
+static uint64_t ticket;
+static int      strips_left, helpers;
+
+static int
+one_strip(void)
+{
+    uint64_t t = __atomic_load_n(&ticket, __ATOMIC_RELAXED);
+    if ((uint32_t) t >= t >> 32) return 0;
+    t = __atomic_fetch_add(&ticket, 1, __ATOMIC_ACQ_REL);
+    uint32_t s = (uint32_t) t;
+    if (s >= t >> 32) return 0;
+    for (int i = 0; i < nprims; i++) draw(&prims[i], s * STRIP, (s + 1) * STRIP);
+    if (__atomic_sub_fetch(&strips_left, 1, __ATOMIC_ACQ_REL) == 0) fine_wake();
+    return 1;
+}
 
 static void
 help(void *unused)
 {
     (void) unused;
-    for (unsigned seen = 0; ; ) {
-        while (__atomic_load_n(&job, __ATOMIC_ACQUIRE) == seen) fine_wait();
-        fine_go();
-        seen = job;
-        for (int i = 0; i < nprims; i++) { draw(&prims[i], 1); if (i % 32 == 31) fine_turn(); }
-        __atomic_store_n(&job_done, seen, __ATOMIC_RELEASE);
-        fine_wake();
+    for (;;) {
+        while (!one_strip()) fine_wait();
+        fine_turn();                                    /* this core has other work too */
     }
 }
 
@@ -693,13 +736,17 @@ static void
 run_batch(void)
 {
     if (nprims) {
-        if (helper && work > 6000) {
-            __atomic_store_n(&job, job + 1, __ATOMIC_RELEASE);
+        int from = 1 << 30, to = 0;
+        for (int i = 0; i < nprims; i++) { from = imin(from, prims[i].y0); to = imax(to, prims[i].y1); }
+        if (helpers && work > 6000 && to - from > STRIP) {
+            uint32_t a = from / STRIP, b = (to + STRIP - 1) / STRIP;
+            __atomic_store_n(&strips_left, b - a, __ATOMIC_RELAXED);
+            __atomic_store_n(&ticket, (uint64_t) b << 32 | a, __ATOMIC_RELEASE);
             fine_wake();
-            for (int i = 0; i < nprims; i++) draw(&prims[i], 0);
-            while (__atomic_load_n(&job_done, __ATOMIC_ACQUIRE) != job) fine_wait();
+            while (one_strip()) ;
+            while (__atomic_load_n(&strips_left, __ATOMIC_ACQUIRE)) fine_wait();
             fine_go();
-        } else for (int i = 0; i < nprims; i++) draw(&prims[i], -1);
+        } else for (int i = 0; i < nprims; i++) draw(&prims[i], 0, 1 << 30);
     }
     nprims = 0;
     work = 0;
@@ -759,6 +806,7 @@ static inline uint32_t bgr(uint32_t c) { return (c & 255) << 16 | (c & 0xFF00) |
 
 typedef struct { float x, y, r, g, b, u, v, q; } pt;
 
+
 static void
 triangle(const prim_t *base, const pt *a, const pt *b, const pt *c)
 {
@@ -772,6 +820,10 @@ triangle(const prim_t *base, const pt *a, const pt *b, const pt *c)
     if (y0 >= y1 || x0 >= x1) return;
     prim_t *p = another();
     *p = *base;
+    if (p->flags & GROW) {
+        y0 = imax((int) ceilf(ymin - EDGE), area.y0 * S); y1 = imin((int) ceilf(ymax + EDGE), area.y1 * S);
+        x0 = imax((int) ceilf(xmin - EDGE), area.x0 * S); x1 = imin((int) ceilf(xmax + EDGE), area.x1 * S);
+    }
     p->y0 = y0; p->y1 = y1; p->cx0 = x0; p->cx1 = x1;
     const pt *t = a, *m = b, *l = c, *h;                /* from the highest to the lowest */
     if (m->y < t->y || (m->y == t->y && m->x < t->x)) { h = t; t = m; m = h; }
@@ -872,6 +924,7 @@ polygon(const uint32_t *list, int cmd, int pos)
         base.tex = pg->pixels;
     }
     common(&base, cmd);
+    if (cfg.steady && known >= 2 && !(base.flags & HALF)) base.flags |= GROW;
     if (ok[0]) triangle(&base, &v[0], &v[1], &v[2]);
     if (ok[1]) triangle(&base, &v[1], &v[2], &v[3]);
 }
@@ -1115,7 +1168,7 @@ fine_setup(const fine_config *c, uint16_t *v)
     for (int i = 0; i < PAGES; i++) pages[i].key = pages[i].used = pages[i].batch = 0;
     memset(hash, -1, sizeof hash);
     memset(exact, 0, QUEUE * sizeof *exact);
-    if (!helper) { helper = 1; fine_helper(help); }
+    if (!helpers) helpers = fine_helper(help);
     fine_on = 1;
     area.dirty = 0;
     fine_upload(0, 0, VW, VH);

@@ -1075,7 +1075,7 @@ menu_pads(void)
         home |= pads[i].known && (pads[i].bits & PAD_HOME);
     }
     const uint32_t start_select = 1u << FN_START | 1u << FN_SELECT;
-    if ((all & start_select) == start_select) { if (!both) both = now; if (now - both > 400000) home = 1; }
+    if ((all & start_select) == start_select) { if (!both) both = now; if (now - both > 60000) home = 1; }
     else both = 0;
     static int home_was;
     int hit_home = home && !home_was;

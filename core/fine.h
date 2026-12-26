@@ -26,6 +26,7 @@ void fine_vertex(int sx, int sy, float x, float y, float z);    /* the GTE has w
 void fine_corner(uint32_t at, int sx, int sy, float x, float y, float z);        /* it has gone to the memory */
 void fine_load(uint32_t at, uint32_t reg);                      /* a word goes from here ... */
 void fine_save(uint32_t at, uint32_t reg);                      /* ... to there */
+void fine_take(uint32_t reg, int sx, int sy, float x, float y, float z);        /* from the GTE to a register */
 void fine_frame(void);                                          /* another 1/50 or 1/60 s */
 void fine_note(unsigned pos, const uint32_t *list, int words);  /* these commands go to the queue, there */
 extern const char *fine_ram;                                    /* the 2 MB of the console */
@@ -47,7 +48,7 @@ void fine_wait(void);
 void fine_go(void);
 void fine_wake(void);
 void fine_turn(void);
-void fine_helper(void (*f)(void *));                            /* start it on another core */
+int  fine_helper(void (*f)(void *));                            /* start it on the other cores; how many */
 #ifdef __cplusplus
 }
 #endif

@@ -401,8 +401,17 @@ void CDisplayPC::Draw (const u32 *pPixels, unsigned nPitch, unsigned w, unsigned
 			for (unsigned x = 0; x < CORNER_W * 8 * z; x++) p[x] = 0;
 		}
 	}
+	if (w == m_nPicWidth && h == m_nPicHeight && nFilter != FILTER_TUBE)	// point for point
+	{
+		for (unsigned y = 0; y < h; y++, pDest += nPitchOut)
+		{
+			const u32 *s = pPixels + y * nPitch;
+			for (unsigned x = 0; x < w; x += 4) vst1q_u32 ((u32 *) pDest + x, vld1q_u32 (s + x));
+		}
+		h = 0;
+	}
 	int Have[2] = { -1, -1 };
-	for (unsigned y = 0; y < m_nPicHeight; y++, pDest += nPitchOut)
+	for (unsigned y = 0; h && y < m_nPicHeight; y++, pDest += nPitchOut)
 	{
 		unsigned l, m;
 		Place (y, h, m_nPicHeight, &l, &m, bSoft);

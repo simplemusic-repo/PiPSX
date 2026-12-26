@@ -202,7 +202,8 @@ void fine_wait(void) { px_wait(); }
 void fine_go(void)   { px_go(); }
 void fine_wake(void) { px_wake(); }
 void fine_turn(void) { px_yield(); px_go(); }
-void fine_helper(void (*f)(void *)) { px_thread(f, NULL, 3, "painter"); }
+/* core 1 helps while the PlayStation waits for the time to go by */
+int fine_helper(void (*f)(void *)) { px_thread(f, NULL, 3, "painter"); px_thread(f, NULL, 1, "painter"); return 2; }
 
 static void
 improve(void)
@@ -218,7 +219,8 @@ static void
 relieve(int percent)
 {
     static int bad;
-    bad = fine_on && percent < 96 && options.res - lowered > 0 && px_busy(2) > 60 ? bad + 1 : 0;
+    int busy = px_busy(2);
+    bad = fine_on && options.res - lowered > 0 && ((percent < 96 && busy > 60) || busy > 96) ? bad + 1 : 0;
     if (bad < 3) return;
     bad = 0;
     lowered++;

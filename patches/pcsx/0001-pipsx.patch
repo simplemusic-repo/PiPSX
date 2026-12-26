@@ -66,19 +66,20 @@ index 97ca617..9912bb4 100644
          (void)(need_ir + shift + lm);
          c2op_prologue(st, c2op, i, i_regs, reglist);
 diff --git a/libpcsxcore/new_dynarec/new_dynarec.c b/libpcsxcore/new_dynarec/new_dynarec.c
-index d5dfb73..040bb3e 100644
+index d5dfb73..102d58d 100644
 --- a/libpcsxcore/new_dynarec/new_dynarec.c
 +++ b/libpcsxcore/new_dynarec/new_dynarec.c
-@@ -43,6 +43,8 @@ static Jit g_jit;
+@@ -43,6 +43,9 @@ static Jit g_jit;
  #include "../psxhle.h"
  #include "../psxinterpreter.h"
  #include "../psxcounters.h"
 +#include "fine.h"
 +void fine_store(uint32_t addr, uint32_t reg); // core/fine_gte.c
++void fine_fetch(uint32_t cop, uint32_t reg);
  #include "../gte.h"
  #include "emu_if.h" // emulator interface
  #include "linkage_offsets.h"
-@@ -3424,6 +3426,38 @@ static u_int resolve_const_io(int i, const struct regstat *i_regs, int *is_const
+@@ -3424,6 +3427,39 @@ static u_int resolve_const_io(int i, const struct regstat *i_regs, int *is_const
    return ~0;
  }
  
@@ -95,7 +96,8 @@ index d5dfb73..040bb3e 100644
 +    if (dir > 0 && dops[j].opcode == 0x2b && dops[j].rs2 == r)
 +      return 1;
 +    if (dops[j].rt1 == r || dops[j].rt2 == r)
-+      return dir < 0 && dops[j].opcode == 0x23;
++      return dir < 0 && (dops[j].opcode == 0x23 || (dops[j].opcode == 0x12
++        && dops[j].opcode2 == 0 && ((st->source[j] >> 11) & 0x1c) == 12)); // LW, MFC2 SXY
 +    if (dir > 0 && dops[j].is_ujump)
 +      return 0;
 +  }
@@ -117,7 +119,7 @@ index d5dfb73..040bb3e 100644
  static void load_assemble(struct compile_state *st, int i,
    const struct regstat *i_regs, int ccadj_)
  {
-@@ -3452,6 +3486,10 @@ static void load_assemble(struct compile_state *st, int i,
+@@ -3452,6 +3488,10 @@ static void load_assemble(struct compile_state *st, int i,
      return;
    is_dummy = dops[i].rt1 == 0 || tl != get_reg_w(i_regs->regmap, dops[i].rt1);
    reglist &= ~(1 << tl);
@@ -128,7 +130,7 @@ index d5dfb73..040bb3e 100644
    if (!c && !inline_slow_io) {
      addr_hr_io = addr_hr;
      jaddr = emit_fastpath_cmp_jump(st, i, i_regs, addr_hr,
-@@ -3691,6 +3729,10 @@ static void store_assemble(struct compile_state *st, int i,
+@@ -3691,6 +3731,10 @@ static void store_assemble(struct compile_state *st, int i,
    assert(addr_hr >= 0);
    if(i_regs->regmap[HOST_CCREG]==CCREG) reglist&=~(1<<HOST_CCREG);
    reglist |= 1u << addr_hr;
@@ -139,7 +141,7 @@ index d5dfb73..040bb3e 100644
    if (inline_slow_io)
      /* no direct write */;
    else if (!c) {
-@@ -4285,6 +4327,18 @@ static void c2ls_assemble(struct compile_state *st, int i,
+@@ -4285,6 +4329,18 @@ static void c2ls_assemble(struct compile_state *st, int i,
  
    cop2_do_stall_check(st, 0, i, i_regs, reglist);
  
@@ -158,6 +160,23 @@ index d5dfb73..040bb3e 100644
    if (dops[i].opcode==0x3a) { // SWC2
      cop2_get_dreg(copr,tl,-1);
      type=STOREW_STUB;
+@@ -4354,6 +4410,16 @@ static void cop2_assemble(struct compile_state *st, int i, const struct regstat
+   }
+   if (dops[i].opcode2==0) { // MFC2
+     signed char tl=get_reg_w(i_regs->regmap, dops[i].rt1);
++#ifdef __aarch64__
++    if (copr >= 12 && copr <= 15 && tl >= 0 && fine_is_copy(st, i, 1)) {
++      u_int reglist = get_host_reglist(i_regs->regmap);
++      save_regs(reglist);
++      emit_movimm(copr, 0);
++      emit_movimm(dops[i].rt1, 1);
++      emit_far_call(fine_fetch);
++      restore_regs(reglist);
++    }
++#endif
+     if(tl>=0&&dops[i].rt1!=0)
+       cop2_get_dreg(copr,tl,temp);
+   }
 diff --git a/plugins/gpu_neon/psx_gpu_if.c b/plugins/gpu_neon/psx_gpu_if.c
 index a8e5e93..e24a7d0 100644
 --- a/plugins/gpu_neon/psx_gpu_if.c

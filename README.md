@@ -4,7 +4,7 @@
 <p align="center"><i>All four processor cores, no Linux underneath</i></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-v0.03-2b6cb0" alt="v0.03">
+<img src="https://img.shields.io/badge/version-v0.04-2b6cb0" alt="v0.04">
 <img src="https://img.shields.io/badge/Raspberry%20Pi-4%20%2F%20400-c51a4a" alt="Raspberry Pi 4 / 400">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL%203-3c873a" alt="GPL 3"></a>
 </p>
@@ -13,13 +13,13 @@ The Pi starts straight into the list of games, without an operating system under
 from [PCSX-ReARMed](https://github.com/libretro/pcsx_rearmed), the access to the Pi's hardware from
 [Circle](https://github.com/rsta2/circle).
 
-> First version (v0.03). For trying out: runs on a Pi 400, but only few games have been tried so far.
+> Early stage of development (v0.04). For trying out: runs on a Pi 400, but only few games have been tried so far.
 
 <p align="center"><img src="docs/screens/menu.png" width="48%" alt="The menu"> <img src="docs/screens/game.png" width="48%" alt="The menu during a game"></p>
 
 ## Quick start
 
-1. Write the image `PiPSX-v0.03.img` to an SD card, for example with the Raspberry Pi Imager
+1. Write the image `PiPSX-v0.04.img` to an SD card, for example with the Raspberry Pi Imager
 2. Copy your games to the folder `games` of the drive **PIPSX** (1 GB)
 3. Put the card into the Pi 4 / 400, connect a monitor to HDMI 0 and a controller, switch on
 
@@ -32,7 +32,7 @@ With several files the one that fits the region of the game is taken.
 
 ## The menu
 
-The **PS / Home button**, **Select + Start** held for a moment, or Esc / F12 on a keyboard. Everything can be done with the controller:
+The **PS / Home button**, **Select + Start** together, or Esc / F12 on a keyboard. Everything can be done with the controller:
 cross chooses, circle goes back, L1 / R1 change the area. The menu is in English or German (System, *Language*).
 
 - saved states with a picture, ten for each game; a memory card for each game or one for all
@@ -64,9 +64,9 @@ If a game is too much for it, PiPSX lowers the resolution by itself. *Off* shows
 | Core | Work |
 |---|---|
 | 0 | USB, picture on the monitor, mixing of the sound, menu, network |
-| 1 | the processor of the PlayStation (recompiler for ARM64) |
+| 1 | the processor of the PlayStation (recompiler for ARM64); in its pauses it helps with the improved picture |
 | 2 | its graphics, the improved picture |
-| 3 | its sound, reading the disc ahead, compiling, half of the improved picture |
+| 3 | its sound, reading the disc ahead, compiling, helps with the improved picture |
 
 *Picture, Show speed* shows how busy they are.
 
@@ -77,7 +77,7 @@ On Linux (x86-64) with `git curl make python3 mtools parted gcc`:
 ```
 scripts/setup.sh          # toolchain, Circle, PCSX-ReARMed, firmware
 scripts/build-kernel.sh
-scripts/make-image.sh     # work/out/PiPSX-v0.03.img
+scripts/make-image.sh     # work/out/PiPSX-v0.04.img
 ```
 
 `DATA_MB=0 scripts/make-image.sh` makes a small image; the Pi then sets up the drive PIPSX over the whole card at the first start.

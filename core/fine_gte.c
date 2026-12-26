@@ -36,6 +36,17 @@ exact(const psxCP2Regs *regs, u32 code)
     }
 }
 
+/* MFC2: one of them goes to a register, from there to the memory */
+void
+fine_fetch(u32 cop, u32 reg)
+{
+    if (!fine_on) return;
+    if (cop == 15) cop = 14;
+    s32 v = psxRegs.CP2D.r[cop];
+    int i = cop - 12, ok = last[i].z > 0 && last[i].xy == v;
+    fine_take(reg, (s16) v, v >> 16, last[i].x, last[i].y, ok ? last[i].z : 0);
+}
+
 /* SWC2: one of them goes to the memory */
 void
 fine_store(u32 addr, u32 reg)
