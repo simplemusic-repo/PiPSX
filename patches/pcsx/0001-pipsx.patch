@@ -66,51 +66,90 @@ index 97ca617..9912bb4 100644
          (void)(need_ir + shift + lm);
          c2op_prologue(st, c2op, i, i_regs, reglist);
 diff --git a/libpcsxcore/new_dynarec/new_dynarec.c b/libpcsxcore/new_dynarec/new_dynarec.c
-index d5dfb73..102d58d 100644
+index d5dfb73..bd4fab6 100644
 --- a/libpcsxcore/new_dynarec/new_dynarec.c
 +++ b/libpcsxcore/new_dynarec/new_dynarec.c
-@@ -43,6 +43,9 @@ static Jit g_jit;
+@@ -43,6 +43,11 @@ static Jit g_jit;
  #include "../psxhle.h"
  #include "../psxinterpreter.h"
  #include "../psxcounters.h"
 +#include "fine.h"
 +void fine_store(uint32_t addr, uint32_t reg); // core/fine_gte.c
 +void fine_fetch(uint32_t cop, uint32_t reg);
++void fine_read(uint32_t addr, uint32_t reg);
++void fine_give(uint32_t cop, uint32_t value, uint32_t reg);
  #include "../gte.h"
  #include "emu_if.h" // emulator interface
  #include "linkage_offsets.h"
-@@ -3424,6 +3427,39 @@ static u_int resolve_const_io(int i, const struct regstat *i_regs, int *is_const
+@@ -3424,6 +3429,76 @@ static u_int resolve_const_io(int i, const struct regstat *i_regs, int *is_const
    return ~0;
  }
  
 +#ifdef __aarch64__
 +// A word that is loaded and stored again as it is may be a corner of a polygon:
-+// core/fine_gte.c lets its exact position follow. dir 1: is there a store
-+// for this load? -1: is there a load for this store?
-+static int fine_is_copy(const struct compile_state *st, int i, int dir)
++// core/fine_gte.c lets its exact position follow. The way from the one to the other
++// can lead through branches, other blocks and registers; whether it was the same word
++// shows when it is stored. So only what surely is something else is left out here.
++static int fine_is_move(u_int op)
 +{
-+  int j, r = dir > 0 ? dops[i].rt1 : dops[i].rs2;
-+  if (r == 0)
-+    return 0;
-+  for (j = i + dir; j >= 0 && j < st->slen && j - i < 64 && i - j < 64; j += dir) {
-+    if (dir > 0 && dops[j].opcode == 0x2b && dops[j].rs2 == r)
-+      return 1;
-+    if (dops[j].rt1 == r || dops[j].rt2 == r)
-+      return dir < 0 && (dops[j].opcode == 0x23 || (dops[j].opcode == 0x12
-+        && dops[j].opcode2 == 0 && ((st->source[j] >> 11) & 0x1c) == 12)); // LW, MFC2 SXY
-+    if (dir > 0 && dops[j].is_ujump)
-+      return 0;
-+  }
-+  return 0;
++  // addu/or with r0, addiu/ori with 0
++  if ((op >> 26) == 0 && ((op & 0x7ff) == 0x21 || (op & 0x7ff) == 0x25))
++    return !((op >> 21) & 31) != !((op >> 16) & 31);
++  return ((op >> 26) == 9 || (op >> 26) == 13) && !(op & 0xffff) && ((op >> 21) & 31);
 +}
 +
-+static void fine_copy_assemble(const struct regstat *i_regs, int ar, int r,
++static int fine_is_saved(int i, int r) // a function puts it by and gets it back
++{
++  return dops[i].rs1 == 29 && ((r >= 16 && r < 24) || r >= 28);
++}
++
++static int fine_wants_load(const struct compile_state *st, int i)
++{
++  int j, r = dops[i].rt1, jumps = 0;
++  if (r == 0 || r == 29 || r == 31 || fine_is_saved(i, r))
++    return 0;
++  for (j = i + 1; j < st->slen; j++) {
++    int uses = dops[j].rs1 == r || dops[j].rs2 == r;
++    if (uses && dops[j].opcode == 0x2b && dops[j].rs2 == r)
++      return 1;
++    if (uses && dops[j].opcode == 0x12 && dops[j].opcode2 == 4 && ((st->source[j] >> 11) & 0x1c) == 12)
++      return 1;
++    if (uses && fine_is_move(st->source[j]))
++      return 1;
++    if (dops[j].rs1 == r && (dops[j].is_load || dops[j].is_store
++        || dops[j].opcode == 0x32 || dops[j].opcode == 0x3a))
++      return 0; // an address
++    if (dops[j].rt1 == r || dops[j].rt2 == r)
++      return jumps;
++    if (dops[j].is_jump)
++      jumps = 1;
++  }
++  return 1;
++}
++
++static int fine_wants_store(const struct compile_state *st, int i)
++{
++  int j, r = dops[i].rs2, ways = 0;
++  if (r == 0 || r == 29 || r == 31 || fine_is_saved(i, r))
++    return 0;
++  for (j = i; j >= 0; j--) {
++    if (j < i && (dops[j].rt1 == r || dops[j].rt2 == r))
++      return ways || dops[j].opcode == 0x23 || fine_is_move(st->source[j])
++        || (dops[j].opcode == 0x12 && dops[j].opcode2 == 0 && ((st->source[j] >> 11) & 0x1c) == 12);
++    ways |= dops[j].bt;
++  }
++  return 1;
++}
++
++static void fine_copy_assemble(const struct regstat *i_regs, int ar, int tl, int r,
 +  void *func, u_int reglist)
 +{
 +  save_regs(reglist | (1u << ar));
-+  if (ar != 0)
++  if (tl >= 0)
++    pass_args64(ar, tl);
++  else if (ar != 0)
 +    emit_mov(ar, 0);
-+  emit_movimm(r, 1);
++  emit_movimm(r, tl >= 0 ? 2 : 1);
 +  emit_far_call(func);
 +  restore_regs(reglist | (1u << ar));
 +}
@@ -119,53 +158,53 @@ index d5dfb73..102d58d 100644
  static void load_assemble(struct compile_state *st, int i,
    const struct regstat *i_regs, int ccadj_)
  {
-@@ -3452,6 +3488,10 @@ static void load_assemble(struct compile_state *st, int i,
+@@ -3452,6 +3527,10 @@ static void load_assemble(struct compile_state *st, int i,
      return;
    is_dummy = dops[i].rt1 == 0 || tl != get_reg_w(i_regs->regmap, dops[i].rt1);
    reglist &= ~(1 << tl);
 +#ifdef __aarch64__
-+  if (dops[i].opcode == 0x23 && !is_dummy && fine_is_copy(st, i, 1))
-+    fine_copy_assemble(i_regs, addr_hr, dops[i].rt1, fine_load, reglist);
++  if (dops[i].opcode == 0x23 && !is_dummy && fine_wants_load(st, i))
++    fine_copy_assemble(i_regs, addr_hr, -1, dops[i].rt1, fine_load, reglist);
 +#endif
    if (!c && !inline_slow_io) {
      addr_hr_io = addr_hr;
      jaddr = emit_fastpath_cmp_jump(st, i, i_regs, addr_hr,
-@@ -3691,6 +3731,10 @@ static void store_assemble(struct compile_state *st, int i,
+@@ -3691,6 +3770,10 @@ static void store_assemble(struct compile_state *st, int i,
    assert(addr_hr >= 0);
    if(i_regs->regmap[HOST_CCREG]==CCREG) reglist&=~(1<<HOST_CCREG);
    reglist |= 1u << addr_hr;
 +#ifdef __aarch64__
-+  if (dops[i].opcode == 0x2b && fine_is_copy(st, i, -1))
-+    fine_copy_assemble(i_regs, addr_hr, dops[i].rs2, fine_save, reglist);
++  if (dops[i].opcode == 0x2b && tl >= 0 && fine_wants_store(st, i))
++    fine_copy_assemble(i_regs, addr_hr, tl, dops[i].rs2, fine_save, reglist | (1u << tl));
 +#endif
    if (inline_slow_io)
      /* no direct write */;
    else if (!c) {
-@@ -4285,6 +4329,18 @@ static void c2ls_assemble(struct compile_state *st, int i,
+@@ -4285,6 +4368,18 @@ static void c2ls_assemble(struct compile_state *st, int i,
  
    cop2_do_stall_check(st, 0, i, i_regs, reglist);
  
 +#ifdef __aarch64__
-+  if (dops[i].opcode == 0x3a && copr >= 12 && copr <= 15) {
-+    // a corner goes to the memory: core/fine_gte.c keeps its exact position
-+    save_regs(reglist);
++  if (copr >= 12 && copr <= 15) {
++    // a corner goes to the memory or comes back: core/fine_gte.c keeps its exact position
++    save_regs(reglist | (1u << ar));
 +    if (ar != 0)
 +      emit_mov(ar, 0);
 +    emit_movimm(copr, 1);
-+    emit_far_call(fine_store);
-+    restore_regs(reglist);
++    emit_far_call(dops[i].opcode == 0x3a ? fine_store : fine_read);
++    restore_regs(reglist | (1u << ar));
 +  }
 +#endif
 +
    if (dops[i].opcode==0x3a) { // SWC2
      cop2_get_dreg(copr,tl,-1);
      type=STOREW_STUB;
-@@ -4354,6 +4410,16 @@ static void cop2_assemble(struct compile_state *st, int i, const struct regstat
+@@ -4354,11 +4449,33 @@ static void cop2_assemble(struct compile_state *st, int i, const struct regstat
    }
    if (dops[i].opcode2==0) { // MFC2
      signed char tl=get_reg_w(i_regs->regmap, dops[i].rt1);
 +#ifdef __aarch64__
-+    if (copr >= 12 && copr <= 15 && tl >= 0 && fine_is_copy(st, i, 1)) {
++    if (copr >= 12 && copr <= 15 && tl >= 0 && fine_wants_load(st, i)) {
 +      u_int reglist = get_host_reglist(i_regs->regmap);
 +      save_regs(reglist);
 +      emit_movimm(copr, 0);
@@ -177,6 +216,23 @@ index d5dfb73..102d58d 100644
      if(tl>=0&&dops[i].rt1!=0)
        cop2_get_dreg(copr,tl,temp);
    }
+   else if (dops[i].opcode2==4) { // MTC2
+     signed char sl=get_reg(i_regs->regmap,dops[i].rs1);
++#ifdef __aarch64__
++    if (copr >= 12 && copr <= 15 && sl >= 0) {
++      u_int reglist = get_host_reglist(i_regs->regmap) | (1u << sl);
++      save_regs(reglist);
++      if (sl != 1)
++        emit_mov(sl, 1);
++      emit_movimm(copr, 0);
++      emit_movimm(dops[i].rs1, 2);
++      emit_far_call(fine_give);
++      restore_regs(reglist);
++    }
++#endif
+     cop2_put_dreg(copr,sl,temp);
+   }
+   else if (dops[i].opcode2==2) // CFC2
 diff --git a/plugins/gpu_neon/psx_gpu_if.c b/plugins/gpu_neon/psx_gpu_if.c
 index a8e5e93..e24a7d0 100644
 --- a/plugins/gpu_neon/psx_gpu_if.c

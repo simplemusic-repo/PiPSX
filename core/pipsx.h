@@ -54,6 +54,7 @@ int         px_busy(unsigned core);                 /* percent of the last secon
 void psx_main(void *unused);                        /* core 1, does not return */
 int  psx_speed(void);                               /* percent of real time, -1: no game runs */
 int  psx_fps(void);                                 /* pictures the game has made in the last second */
+const char *psx_corners(void);              /* for the log */
 int  psx_rate(void);                                /* of the console, in thousandths of Hz, 0: no game */
 int  px_in_use(const char *path);                   /* for the network: 1: this file is being played */
 extern int px_folder_mounts;

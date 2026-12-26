@@ -16,6 +16,7 @@ exact(const psxCP2Regs *regs, u32 code)
     const s32 *tr = (const s32 *) &regs->CP2C.r[5];
     int   n = (code & 63) == GTEOP_RTPT ? 3 : 1;
     float h = regs->CP2C.p[26].w.l;
+    fine_ram = (const char *) psxRegs.ptrs.psxM;
     float ox = (s32) regs->CP2C.r[24] / 65536.f, oy = (s32) regs->CP2C.r[25] / 65536.f;
     if (n == 1) { last[0] = last[1]; last[1] = last[2]; }
     for (int i = 0; i < n; i++) {
@@ -52,12 +53,26 @@ void
 fine_store(u32 addr, u32 reg)
 {
     if (!fine_on) return;
-    fine_ram = (const char *) psxRegs.ptrs.psxM;
     if (reg == 15) reg = 14;
     s32 v = psxRegs.CP2D.r[reg];
     int i = reg - 12, ok = last[i].z > 0 && last[i].xy == v;
     fine_corner(addr & 0x1FFFFFFF, (s16) v, v >> 16, last[i].x, last[i].y, ok ? last[i].z : 0);
 }
+
+/* LWC2, MTC2: one comes back, for instance to see which side of the polygon is in front;
+   some games store it from there */
+static void
+back(u32 cop, u32 at, int reg, u32 v)
+{
+    float x, y, z;
+    int   i = cop - 12;
+    if (cop == 15) { last[0] = last[1]; last[1] = last[2]; i = 2; }
+    last[i].z = 0;
+    if (!fine_on || !fine_known(at, reg, &v, &x, &y, &z)) return;
+    last[i].xy = v; last[i].x = x; last[i].y = y; last[i].z = z;
+}
+void fine_read(u32 addr, u32 cop)          { back(cop, addr, -1, 0); }
+void fine_give(u32 cop, u32 value, u32 reg) { back(cop, 0, reg, value); }
 
 void
 fine_rtp(psxCP2Regs *regs, u32 code)

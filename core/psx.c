@@ -214,6 +214,20 @@ improve(void)
     fine_setup(&c, fine_idle());
 }
 
+/* for the log: how many of 100 polygons had their exact corners, and from where */
+const char *
+psx_corners(void)
+{
+    static char text[80];
+    static unsigned before[4];
+    unsigned d[4], all = 0;
+    for (int i = 0; i < 4; i++) { d[i] = fine_count[i] - before[i]; before[i] += d[i]; all += d[i]; }
+    if (!all || !fine_on) return "";
+    snprintf(text, sizeof text, ", corners %u: %u followed, %u partly, %u by place, %u unknown", all,
+             (unsigned) (d[0] * 100ull / all), (unsigned) (d[1] * 100ull / all), (unsigned) (d[2] * 100ull / all), (unsigned) (d[3] * 100ull / all));
+    return text;
+}
+
 /* once a second: are its cores too slow? */
 static void
 relieve(int percent)

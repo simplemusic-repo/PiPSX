@@ -217,7 +217,7 @@ void CKernel::Info (char *pText, unsigned nSize)
 {
 	CString Text;
 	Text.Format ("%s, %u MHz, %u C", CMachineInfo::Get ()->GetMachineName (),
-		     m_CPUThrottle.GetClockRate () / 1000000, m_CPUThrottle.GetTemperature ());
+		     m_CPUThrottle.GetClockRate () / 1000000, m_CPUThrottle.GetTemperature (), psx_corners ());
 	const char *p = Text;
 	if (strncmp (p, "Raspberry ", 10) == 0) p += 10;
 	strncpy (pText, p, nSize - 1);
@@ -360,9 +360,9 @@ void CKernel::MainLoop (void)
 			}
 			if (++nSeconds % 2 == 0) { FilesSync (); net_files_idle (); }
 			if (nSpeed >= 0 && !bMenu && nSeconds % 10 == 0)
-				m_Logger.Write (From, LogNotice, "speed %d %%, %d fps, cores %d %d %d %%, drawing max %u us, %u MHz, %u C", nSpeed, psx_fps (),
+				m_Logger.Write (From, LogNotice, "speed %d %%, %d fps, cores %d %d %d %%, drawing max %u us, %u MHz, %u C%s", nSpeed, psx_fps (),
 						px_busy (1), px_busy (2), px_busy (3), m_Display.m_nMaxUs,
-						m_CPUThrottle.GetClockRate () / 1000000, m_CPUThrottle.GetTemperature ());
+						m_CPUThrottle.GetClockRate () / 1000000, m_CPUThrottle.GetTemperature (), psx_corners ());
 			m_LogBuffer.Flush ();
 		}
 	}

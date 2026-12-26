@@ -94,24 +94,58 @@ fine_corner(uint32_t at, int sx, int sy, float x, float y, float z)
     t->x = x; t->y = y; t->z = z;
 }
 
-/* Copies: whether it was one shows in the end, the word itself has to be the same. */
-static const stored_t *from[32];
-void fine_load(uint32_t at, uint32_t reg) { if (fine_on) from[reg] = place(at); }
+/* Copies: whether it was one shows in the end, the word itself has to be the same.
+   It is looked for at its register, or, if it has moved on from there, by what it is. */
+static const stored_t *from[32], *recent[256];
+static inline unsigned recent_of(uint32_t v) { return (v ^ v >> 13 ^ v >> 5) & 255; }
+
 void
-fine_save(uint32_t at, uint32_t reg)
+fine_load(uint32_t at, uint32_t reg)
 {
-    const stored_t *f = fine_on ? from[reg] : NULL;
+    if (!fine_on) return;
+    const stored_t *f = place(at);
+    from[reg] = f;
+    if (f && f->z > 0) recent[recent_of(f->xy)] = f;
+}
+
+static inline const stored_t *
+known(uint32_t reg, uint32_t v)
+{
+    const stored_t *f = from[reg];
+    if (f && f->xy == v && f->z > 0) return f;
+    f = recent[recent_of(v)];
+    return f && f->xy == v && f->z > 0 ? f : NULL;
+}
+
+void
+fine_save(uint32_t at, uint32_t v, uint32_t reg)
+{
+    if (!fine_on) return;
+    const stored_t *f = known(reg, v);
     stored_t       *t;
     if (f && (t = place(at))) *t = *f;
 }
+
 void
 fine_take(uint32_t reg, int sx, int sy, float x, float y, float z)
 {
-    static stored_t taken[32];
-    stored_t *t = &taken[reg];
+    static stored_t taken[256];                         /* they stay for a while, another register may get it */
+    static unsigned char next;
+    stored_t *t = &taken[next++];
     t->xy = (uint32_t) (sy & 0xFFFF) << 16 | (sx & 0xFFFF);
     t->x = x; t->y = y; t->z = z;
     from[reg] = t;
+    if (z > 0) recent[recent_of(t->xy)] = t;
+}
+
+/* back to the GTE, from the memory (reg < 0) or a register */
+int
+fine_known(uint32_t at, int reg, uint32_t *v, float *x, float *y, float *z)
+{
+    const stored_t *f = reg < 0 ? place(at) : known(reg, *v);
+    if (!f || !(f->z > 0)) return 0;
+    *v = f->xy; *x = f->x; *y = f->y; *z = f->z;
+    return 1;
 }
 
 void fine_frame(void) { frames[++now & 7] = clock_; }
@@ -119,6 +153,22 @@ void fine_frame(void) { frames[++now & 7] = clock_; }
 /* The corners of one polygon: at[i] are the words with their positions. Several objects
    can have a corner at the same place; those that belong together were worked out
    one soon after the other. */
+/* those that are known: worked out one soon after the other, at a similar depth? */
+static int
+together(const corner_t *best[4], int n)
+{
+    const corner_t *f = NULL;
+    for (int i = 0; i < n; i++) {
+        const corner_t *c = best[i];
+        if (!c) continue;
+        if (f && (c->when - f->when + 300 > 600 || c->z > 4 * f->z || f->z > 4 * c->z)) return 0;
+        f = c;
+    }
+    return 1;
+}
+
+static int followed;            /* does it work with this game that they are followed through the memory? */
+unsigned   fine_count[4];       /* polygons for the log: all corners followed, some, found by their place, nothing known */
 static void
 note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
 {
@@ -126,7 +176,6 @@ note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
     int      k[4], hits = 0, many = 0;
     uint32_t oldest = frames[(now - 6) & 7];
     size_t   ram = (const char *) list - fine_ram;
-    static int followed;                                /* does it work with this game that they are followed through the memory? */
     if (ram < RAM - 64) {
         const stored_t *t[4];
         for (int i = 0; i < n; i++) {
@@ -134,11 +183,13 @@ note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
             hits += t[i]->z > 0 && t[i]->xy == list[at[i]];
         }
         if (hits == n) {
+            fine_count[0]++;
             if (followed < 2000) followed += 4;
             for (int i = 0; i < n; i++) { exact_t *e = &exact[(pos + at[i]) & (QUEUE - 1)]; e->x = t[i]->x; e->y = t[i]->y; e->z = t[i]->z; }
             return;
         }
         if (hits) {                                     /* the rest by its place, at about the same depth */
+            fine_count[1]++;
             float z = 0;
             for (int i = 0; i < n; i++) if (t[i]->z > 0 && t[i]->xy == list[at[i]]) z = t[i]->z;
             for (int i = 0; i < n; i++) {
@@ -166,9 +217,11 @@ note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
         if (k[i] > 1) many = 1;
     }
     /* Pictures without depth lie at such a place by chance: moved a little, there would be
-       gaps between them. So only if nothing else is known, and then all of them. */
+       gaps between them. So all of them have to be known, or, where nothing can be followed
+       (and a polygon that was cut has new corners), those that are have to fit together. */
+    fine_count[hits == n ? 2 : 3]++;
     if (followed > 0) followed--;
-    if (followed > 200 || hits < n) memset(best, 0, sizeof best);
+    if (hits < n && (followed > 200 || hits < 2 || !together(best, n))) memset(best, 0, sizeof best);
     else if (many) {
         uint32_t least = ~0u;
         for (int i = 0; i < n; i++)
@@ -864,7 +917,7 @@ polygon(const uint32_t *list, int cmd, int pos)
     unsigned char at[4];
     int n = corner_words(cmd, at), tex = cmd & 4, shaded = cmd & 16, xi[4], yi[4], known = 0, u0 = 255, u1 = 0, v0 = 255, v1 = 0;
     pt  v[4];
-    float z[4], zmin = 1e30f;
+    float z[4], px[4], py[4], zmin = 1e30f;
     prim_t base;
     memset(&base, 0, offsetof(prim_t, ya));
     base.color = bgr(list[0]);
@@ -876,7 +929,7 @@ polygon(const uint32_t *list, int cmd, int pos)
     if (shaded) base.flags |= SHADED;
 
     for (int i = 0; i < n; i++) {
-        uint32_t p = list[at[i]], c = i && shaded ? list[at[i] - 1] : list[0];
+        uint32_t p = list[at[i]];
         xi[i] = (int32_t) (p << 21) >> 21;
         yi[i] = (int32_t) (p << 5) >> 21;
         const exact_t *e = pos >= 0 ? &exact[(pos + at[i]) & (QUEUE - 1)] : NULL;
@@ -887,6 +940,13 @@ polygon(const uint32_t *list, int cmd, int pos)
             if (z[i] < zmin) zmin = z[i];
             if (cfg.steady) { x = e->x; y = e->y; }
         }
+        px[i] = x; py[i] = y;
+    }
+    for (int i = 0; i < n; i++) {
+        uint32_t c = i && shaded ? list[at[i] - 1] : list[0];
+        float x = px[i], y = py[i];
+        /* the console cuts off what is behind the point: on average this was half of one */
+        if (cfg.steady && known >= 2 && !(z[i] > 0)) { x += .5f; y += .5f; }
         v[i].x = (x + ofs_x) * S;
         v[i].y = (y + ofs_y) * S;
         v[i].r = c & 255; v[i].g = c >> 8 & 255; v[i].b = c >> 16 & 255;

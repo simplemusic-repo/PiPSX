@@ -25,10 +25,12 @@ void fine_setup(const fine_config *c, uint16_t *vram);          /* the GPU has t
 void fine_vertex(int sx, int sy, float x, float y, float z);    /* the GTE has worked out a corner */
 void fine_corner(uint32_t at, int sx, int sy, float x, float y, float z);        /* it has gone to the memory */
 void fine_load(uint32_t at, uint32_t reg);                      /* a word goes from here ... */
-void fine_save(uint32_t at, uint32_t reg);                      /* ... to there */
+void fine_save(uint32_t at, uint32_t v, uint32_t reg);          /* ... to there */
+int  fine_known(uint32_t at, int reg, uint32_t *v, float *x, float *y, float *z);    /* what is known of it */
 void fine_take(uint32_t reg, int sx, int sy, float x, float y, float z);        /* from the GTE to a register */
 void fine_frame(void);                                          /* another 1/50 or 1/60 s */
 void fine_note(unsigned pos, const uint32_t *list, int words);  /* these commands go to the queue, there */
+extern unsigned fine_count[4];                                  /* how the corners of the polygons were found */
 extern const char *fine_ram;                                    /* the 2 MB of the console */
 uint16_t *fine_idle(void);                                      /* gpu.c: waits for the GPU; the video memory */
 extern int fine_lines;                                          /* of the console, in the picture */
