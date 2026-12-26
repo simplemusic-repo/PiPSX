@@ -75,6 +75,8 @@ fine_vertex(int sx, int sy, float x, float y, float z)
 typedef struct { uint32_t xy; float x, y, z; } stored_t;
 static stored_t *stored;                                /* one for each word */
 const char *fine_ram;
+int         fine_deep;
+static int  trust;              /* rises with each polygon whose corners were all followed; one that was not costs a lot */
 
 static inline stored_t *
 place(uint32_t at)
@@ -112,7 +114,7 @@ static inline const stored_t *
 known(uint32_t reg, uint32_t v)
 {
     const stored_t *f = from[reg];
-    if (f && f->xy == v && f->z > 0) return f;
+    if (f && f->xy == v && f->z != 0) return f;
     f = recent[recent_of(v)];
     return f && f->xy == v && f->z > 0 ? f : NULL;
 }
@@ -123,7 +125,9 @@ fine_save(uint32_t at, uint32_t v, uint32_t reg)
     if (!fine_on) return;
     const stored_t *f = known(reg, v);
     stored_t       *t;
-    if (f && (t = place(at))) *t = *f;
+    if (!(t = place(at))) return;
+    if (f) *t = *f;
+    else if (t->xy == v) t->z = 0;                      /* the same number, but nobody knows from where */
 }
 
 void
@@ -143,7 +147,7 @@ int
 fine_known(uint32_t at, int reg, uint32_t *v, float *x, float *y, float *z)
 {
     const stored_t *f = reg < 0 ? place(at) : known(reg, *v);
-    if (!f || !(f->z > 0)) return 0;
+    if (!f || f->z == 0) return 0;
     *v = f->xy; *x = f->x; *y = f->y; *z = f->z;
     return 1;
 }
@@ -188,21 +192,24 @@ note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
         const stored_t *t[4];
         for (int i = 0; i < n; i++) {
             t[i] = &stored[(ram >> 2) + at[i]];
-            hits += t[i]->z > 0 && t[i]->xy == list[at[i]];
+            hits += t[i]->z != 0 && t[i]->xy == list[at[i]];
         }
         if (hits == n) {
             fine_count[0]++;
             if (followed < 2000) followed += 4;
+            if (trust < 4000 && ++trust > 1000) fine_deep = cfg.steady == 2;
             for (int i = 0; i < n; i++) { exact_t *e = &exact[(pos + at[i]) & (QUEUE - 1)]; e->x = t[i]->x; e->y = t[i]->y; e->z = t[i]->z; }
             return;
         }
         if (hits) {                                     /* the rest by its place, at about the same depth */
             fine_count[1]++;
+            if ((trust -= 100) < 0) trust = 0;
+            fine_deep = cfg.steady == 2 && trust > 1000;
             float z = 0;
             for (int i = 0; i < n; i++) if (t[i]->z > 0 && t[i]->xy == list[at[i]]) z = t[i]->z;
             for (int i = 0; i < n; i++) {
                 exact_t *e = &exact[(pos + at[i]) & (QUEUE - 1)];
-                if (t[i]->z > 0 && t[i]->xy == list[at[i]]) { e->x = t[i]->x; e->y = t[i]->y; e->z = t[i]->z; continue; }
+                if (t[i]->z != 0 && t[i]->xy == list[at[i]]) { e->x = t[i]->x; e->y = t[i]->y; e->z = t[i]->z; continue; }
                 e->z = 0;
                 uint32_t p = list[at[i]];
                 int      x = (int32_t) (p << 21) >> 21, y = (int32_t) (p << 5) >> 21;
@@ -607,10 +614,14 @@ span(const prim_t *p, int y, int x0, int x1)
         if (fl & TEXTURE) {
             uint32_t any = 0;
             float u = p->u + p->ux * fx + p->uy * fy, v = p->v + p->vx * fx + p->vy * fy;
-            if (fl & DEPTH) {                           /* right every 16 points, straight between them */
+            if (fl & DEPTH) {                           /* right every 16 points, straight between them; closer where it bends */
                 float q = p->q + p->qx * fx + p->qy * fy, iq = 65536.f / fmaxf(q, 1e-4f), a = u * iq, b = v * iq;
-                for (int i = 0; i < n; i += 16) {
-                    int m = imin(16, n - i);
+                for (int i = 0, m; i < n; i += m) {
+                    m = imin(16, n - i);
+                    float q1 = fmaxf(q + p->qx * m, 1e-4f), i1 = 65536.f / q1;
+                    /* how far beside it the middle would be, in 1/65536 */
+                    float bend = fmaxf(fabsf((u + p->ux * m) * i1 - a), fabsf((v + p->vx * m) * i1 - b)) * fabsf(p->qx) * m / fminf(fmaxf(q, 1e-4f), q1);
+                    if (bend > 65536.f) m = imin(bend > 262144.f ? 4 : 8, m);      /* a quarter of a point of the texture */
                     u += p->ux * m; v += p->vx * m; q += p->qx * m;
                     iq = 65536.f / fmaxf(q, 1e-4f);
                     float a1 = u * iq, b1 = v * iq, k = 1.f / m;
@@ -867,6 +878,7 @@ window(prim_t *p)
 static inline uint32_t bgr(uint32_t c) { return (c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255); }
 
 typedef struct { float x, y, r, g, b, u, v, q; } pt;
+typedef struct { double x, y, w, r, g, b, u, v; } sp;   /* a corner in space: on the screen at x / w, y / w */
 
 
 static void
@@ -920,6 +932,46 @@ triangle(const prim_t *base, const pt *a, const pt *b, const pt *c)
     area.dirty = 1;
 }
 
+/* A triangle that reaches behind the eye or far out of the picture: cut off what cannot be
+   seen, with depth, so that the texture stays where it belongs. */
+static void
+cut_triangle(const prim_t *base, const sp *a, const sp *b, const sp *c)
+{
+    sp  v[2][12] = { { *a, *b, *c } };
+    int n = 3, k = 0;
+    const double x0 = area.x0 - ofs_x - 4, x1 = area.x1 - ofs_x + 4, y0 = area.y0 - ofs_y - 4, y1 = area.y1 - ofs_y + 4;
+    for (int side = 0; side < 5; side++, k ^= 1) {
+        double d[12];
+        int    m = 0;
+        for (int i = 0; i < n; i++) {
+            const sp *p = &v[k][i];
+            d[i] = side == 0 ? p->w - 1 : side == 1 ? p->x - x0 * p->w : side == 2 ? x1 * p->w - p->x : side == 3 ? p->y - y0 * p->w : y1 * p->w - p->y;
+        }
+        for (int i = 0; i < n; i++) {
+            int j = i + 1 < n ? i + 1 : 0;
+            const sp *p = &v[k][i], *q = &v[k][j];
+            if (d[i] >= 0) v[k ^ 1][m++] = *p;
+            if ((d[i] >= 0) != (d[j] >= 0)) {
+                if (d[i] < 0) { const sp *t = p; p = q; q = t; }        /* always from the inside: neighbours get the same point */
+                double f = d[i] < 0 ? d[j] / (d[j] - d[i]) : d[i] / (d[i] - d[j]);
+                sp *o = &v[k ^ 1][m++];
+                for (int e = 0; e < 8; e++) ((double *) o)[e] = ((const double *) p)[e] + (((const double *) q)[e] - ((const double *) p)[e]) * f;
+            }
+        }
+        n = m;
+        if (n < 3) return;
+    }
+    double near = 1e30;
+    pt     o[12];
+    for (int i = 0; i < n; i++) if (v[k][i].w < near) near = v[k][i].w;
+    for (int i = 0; i < n; i++) {
+        const sp *p = &v[k][i];
+        float q = (float) (near / p->w);
+        o[i] = (pt) { (float) ((p->x / p->w + ofs_x) * S), (float) ((p->y / p->w + ofs_y) * S), (float) p->r, (float) p->g, (float) p->b, (float) p->u * q, (float) p->v * q, q };
+    }
+    for (int i = 1; i + 1 < n; i++) triangle(base, &o[0], &o[i], &o[i + 1]);
+}
+
 static void
 polygon(const uint32_t *list, int cmd, int pos)
 {
@@ -927,6 +979,9 @@ polygon(const uint32_t *list, int cmd, int pos)
     int n = corner_words(cmd, at), tex = cmd & 4, shaded = cmd & 16, xi[4], yi[4], known = 0, u0 = 255, u1 = 0, v0 = 255, v1 = 0;
     pt  v[4];
     float z[4], px[4], py[4], zmin = 1e30f;
+    sp    s[4];
+    struct { float x, y; } flat[4];
+    int   space = 0, all = 0;
     prim_t base;
     memset(&base, 0, offsetof(prim_t, ya));
     base.color = bgr(list[0]);
@@ -944,10 +999,23 @@ polygon(const uint32_t *list, int cmd, int pos)
         const exact_t *e = pos >= 0 ? &exact[(pos + at[i]) & (QUEUE - 1)] : NULL;
         float x = xi[i], y = yi[i];
         z[i] = e ? e->z : 0;
+        if (z[i] != 0) {
+            all++;
+            s[i].w = z[i] > 0 ? z[i] : z[i] + FINE_SPACE;
+            s[i].x = z[i] > 0 ? (double) e->x * z[i] : e->x;
+            s[i].y = z[i] > 0 ? (double) e->y * z[i] : e->y;
+        }
+        if (z[i] < 0) {
+            space = 1;
+            /* if it cannot be cut in space, because not all of them are known: on the screen as far as it goes */
+            float w = z[i] + FINE_SPACE;
+            z[i] = w >= 1 && fabsf(e->x) < 16000 * w && fabsf(e->y) < 16000 * w ? w : 0;
+            if (z[i] > 0) { flat[i].x = e->x / w; flat[i].y = e->y / w; }
+        } else if (e) { flat[i].x = e->x; flat[i].y = e->y; }
         if (z[i] > 0) {
             known++;
             if (z[i] < zmin) zmin = z[i];
-            if (cfg.steady) { x = e->x; y = e->y; }
+            if (cfg.steady) { x = flat[i].x; y = flat[i].y; }
         }
         px[i] = x; py[i] = y;
     }
@@ -980,18 +1048,22 @@ polygon(const uint32_t *list, int cmd, int pos)
         }
     }
     /* as the console: too large is not drawn (its own numbers count) */
-    int ok[2] = { 1, n == 4 };
+    int ok[2] = { 1, n == 4 }, large = 0;
     for (int t = 0; t < 2; t++) {
         int a = t, b = t + 1, c = t + 2;
         if (!ok[t]) continue;
         if (imax(xi[a], imax(xi[b], xi[c])) - imin(xi[a], imin(xi[b], xi[c])) >= 1024
-            || imax(yi[a], imax(yi[b], yi[c])) - imin(yi[a], imin(yi[b], yi[c])) >= 512) ok[t] = 0;
+            || imax(yi[a], imax(yi[b], yi[c])) - imin(yi[a], imin(yi[b], yi[c])) >= 512) { ok[t] = 0; large = 1; }
     }
-    if (!ok[0] && !ok[1]) return;
+    /* Everything is known of it: then it is neither bent nor, for being too large, left out,
+       which shows as a black flash. */
+    const int cut = cfg.steady == 2 && all == n && (space || large);
+    if (!cut && !ok[0] && !ok[1]) return;
 
     if (tex) {
-        if (cfg.smooth == 2 || (cfg.smooth == 1 && known >= 2)) base.flags |= SMOOTH;
-        if (cfg.steady == 2 && known == n) {
+        if (cfg.smooth == 2 || (cfg.smooth == 1 && (known >= 2 || cut))) base.flags |= SMOOTH;
+        if (cut) base.flags |= DEPTH;
+        else if (cfg.steady == 2 && known == n) {
             int differ = 0;
             for (int i = 0; i < n; i++) differ |= z[i] > zmin * 1.001f;
             if (differ) {
@@ -1006,7 +1078,16 @@ polygon(const uint32_t *list, int cmd, int pos)
         base.tex = pg->pixels;
     }
     common(&base, cmd);
-    if (cfg.steady && known >= 2 && !(base.flags & HALF)) base.flags |= GROW;
+    if (cfg.steady && (known >= 2 || cut) && !(base.flags & HALF)) base.flags |= GROW;
+    if (cut) {
+        for (int i = 0; i < n; i++) {
+            s[i].r = v[i].r; s[i].g = v[i].g; s[i].b = v[i].b;
+            s[i].u = tex ? list[at[i] + 1] & 255 : 0; s[i].v = tex ? list[at[i] + 1] >> 8 & 255 : 0;
+        }
+        cut_triangle(&base, &s[0], &s[1], &s[2]);
+        if (n == 4) cut_triangle(&base, &s[1], &s[2], &s[3]);
+        return;
+    }
     if (ok[0]) triangle(&base, &v[0], &v[1], &v[2]);
     if (ok[1]) triangle(&base, &v[1], &v[2], &v[3]);
 }
@@ -1229,7 +1310,7 @@ fine_setup(const fine_config *c, uint16_t *v)
     static void *page_raw;
     int want = v ? imin(imax(c->scale, 0), 4) : 0;
     if (nprims) run_batch();
-    fine_on = 0;
+    fine_on = fine_deep = trust = 0;
     fine_shown = 0;
     if (want != S || !want) { free(shadow_mem); shadow_mem = NULL; shadow = NULL; }
     cfg = *c;
@@ -1252,6 +1333,7 @@ fine_setup(const fine_config *c, uint16_t *v)
     memset(exact, 0, QUEUE * sizeof *exact);
     if (!helpers) helpers = fine_helper(help);
     fine_on = 1;
+    fine_deep = cfg.steady == 2 && trust > 1000;
     area.dirty = 0;
     fine_upload(0, 0, VW, VH);
 }

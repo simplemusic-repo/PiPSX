@@ -25,6 +25,9 @@ void fine_setup(const fine_config *c, uint16_t *vram);          /* the GPU has t
 void fine_vertex(int sx, int sy, float x, float y, float z);    /* the GTE has worked out a corner */
 void fine_corner(uint32_t at, int sx, int sy, float x, float y, float z);        /* it has gone to the memory */
 void fine_load(uint32_t at, uint32_t reg);                      /* a word goes from here ... */
+/* z of a corner: 0: not known; above: x, y are where it is on the screen; below: the depth is
+   z + FINE_SPACE, also behind the eye, and x, y are still to be divided by it */
+#define FINE_SPACE 131072.f
 void fine_save(uint32_t at, uint32_t v, uint32_t reg);          /* ... to there */
 int  fine_known(uint32_t at, int reg, uint32_t *v, float *x, float *y, float *z);    /* what is known of it */
 void fine_take(uint32_t reg, int sx, int sy, float x, float y, float z);        /* from the GTE to a register */
@@ -32,6 +35,7 @@ void fine_frame(void);                                          /* another 1/50 
 void fine_note(unsigned pos, const uint32_t *list, int words);  /* these commands go to the queue, there */
 extern struct fine_odd { int cmd, n; uint32_t xy[4]; float z[4]; } fine_odd;     /* the last one where only some were known */
 extern unsigned fine_count[4];                                  /* how the corners of the polygons were found */
+extern int  fine_deep;                                          /* textures with depth are wanted, and the corners of this game can be relied on */
 extern const char *fine_ram;                                    /* the 2 MB of the console */
 uint16_t *fine_idle(void);                                      /* gpu.c: waits for the GPU; the video memory */
 extern int fine_lines;                                          /* of the console, in the picture */

@@ -114,26 +114,32 @@ index 5b95bdf..577a989 100644
  	cdr.Ctrl |= 0x80;
  
 diff --git a/libpcsxcore/new_dynarec/assem_arm64.c b/libpcsxcore/new_dynarec/assem_arm64.c
-index 97ca617..9912bb4 100644
+index 97ca617..36939cc 100644
 --- a/libpcsxcore/new_dynarec/assem_arm64.c
 +++ b/libpcsxcore/new_dynarec/assem_arm64.c
-@@ -1798,6 +1798,8 @@ static void c2op_epilogue(u_int op,u_int reglist)
+@@ -1798,6 +1798,10 @@ static void c2op_epilogue(u_int op,u_int reglist)
  }
  
  #include "../gte_arm64.h"
 +void fine_rtp(psxCP2Regs *regs, u32 code);    // core/fine_gte.c
 +void fine_rtp_nf(psxCP2Regs *regs, u32 code);
++void fine_nclip(psxCP2Regs *regs, u32 code);
++void fine_nclip_nf(psxCP2Regs *regs, u32 code);
  
  static void c2op_assemble(struct compile_state *st, int i, const struct regstat *i_regs)
  {
-@@ -1832,6 +1834,10 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat
+@@ -1832,6 +1836,14 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat
          goto do_handler;
        do_handler:
  #endif
 +      case GTEOP_RTPT:
 +        // the same, and it keeps the corners before rounding
 +        handler = need_flags ? fine_rtp : fine_rtp_nf;
-+        // fallthrough
++        goto do_call;
++      case GTEOP_NCLIP:
++        handler = need_flags ? fine_nclip : fine_nclip_nf;
++        goto do_call;
++      do_call:
        default:
          (void)(need_ir + shift + lm);
          c2op_prologue(st, c2op, i, i_regs, reglist);
@@ -305,6 +311,97 @@ index d5dfb73..bd4fab6 100644
      cop2_put_dreg(copr,sl,temp);
    }
    else if (dops[i].opcode2==2) // CFC2
+diff --git a/libpcsxcore/psxinterpreter.c b/libpcsxcore/psxinterpreter.c
+index 900c0cd..82693e8 100644
+--- a/libpcsxcore/psxinterpreter.c
++++ b/libpcsxcore/psxinterpreter.c
+@@ -804,13 +804,25 @@ OP(psxLB)  { doLoad(regs_, _Rt_,  (s8)psxMemRead8(regs_, _oB_)); }
+ OP(psxLBU) { doLoad(regs_, _Rt_,      psxMemRead8(regs_, _oB_)); }
+ OP(psxLH)  { doLoad(regs_, _Rt_, (s16)psxMemRead16(regs_, _oB_ & ~1)); }
+ OP(psxLHU) { doLoad(regs_, _Rt_,      psxMemRead16(regs_, _oB_ & ~1)); }
+-OP(psxLW)  { doLoad(regs_, _Rt_,      psxMemRead32(regs_, _oB_ & ~3)); }
++// PiPSX: new code runs here until the recompiler has it. core/fine.c follows the exact
++// corners of the polygons here too, else they would be lost for that moment.
++void fine_load(u32 at, u32 reg);
++void fine_save(u32 at, u32 v, u32 reg);
++void fine_store(u32 addr, u32 reg);
++void fine_read(u32 addr, u32 cop);
++void fine_fetch(u32 cop, u32 reg);
++void fine_give(u32 cop, u32 value, u32 reg);
++void fine_rtp_after(psxCP2Regs *regs, u32 code);
++void fine_nclip_after(psxCP2Regs *regs);
++#define IS_SXY(r) (((r) & 0x1c) == 12)
++
++OP(psxLW)  { fine_load(_oB_ & ~3, _Rt_); doLoad(regs_, _Rt_,      psxMemRead32(regs_, _oB_ & ~3)); }
+ 
+ OP(psxLBe)  { if (checkLD(regs_, _oB_, 0)) doLoad(regs_, _Rt_,  (s8)psxMemRead8(regs_, _oB_)); }
+ OP(psxLBUe) { if (checkLD(regs_, _oB_, 0)) doLoad(regs_, _Rt_,      psxMemRead8(regs_, _oB_)); }
+ OP(psxLHe)  { if (checkLD(regs_, _oB_, 1)) doLoad(regs_, _Rt_, (s16)psxMemRead16(regs_, _oB_)); }
+ OP(psxLHUe) { if (checkLD(regs_, _oB_, 1)) doLoad(regs_, _Rt_,      psxMemRead16(regs_, _oB_)); }
+-OP(psxLWe)  { if (checkLD(regs_, _oB_, 3)) doLoad(regs_, _Rt_,      psxMemRead32(regs_, _oB_)); }
++OP(psxLWe)  { if (checkLD(regs_, _oB_, 3)) { fine_load(_oB_, _Rt_); doLoad(regs_, _Rt_,      psxMemRead32(regs_, _oB_)); } }
+ 
+ static void doLWL(psxRegisters *regs, u32 rt, u32 addr) {
+ 	static const u32 LWL_MASK[4] = { 0xffffff, 0xffff, 0xff, 0 };
+@@ -872,11 +884,11 @@ OP(psxLWRe) { if (checkLD(regs_, _oB_     , 0)) doLWR(regs_, _Rt_, _oB_); }
+ 
+ OP(psxSB) { psxMemWrite8 (regs_, _oB_, _rRt_); }
+ OP(psxSH) { psxMemWrite16(regs_, _oB_, _rRt_); }
+-OP(psxSW) { psxMemWrite32(regs_, _oB_, _rRt_); }
++OP(psxSW) { fine_save(_oB_, _rRt_, _Rt_); psxMemWrite32(regs_, _oB_, _rRt_); }
+ 
+ OP(psxSBe) { if (checkST(regs_, _oB_, 0)) psxMemWrite8 (regs_, _oB_, _rRt_); }
+ OP(psxSHe) { if (checkST(regs_, _oB_, 1)) psxMemWrite16(regs_, _oB_, _rRt_); }
+-OP(psxSWe) { if (checkST(regs_, _oB_, 3)) psxMemWrite32(regs_, _oB_, _rRt_); }
++OP(psxSWe) { if (checkST(regs_, _oB_, 3)) { fine_save(_oB_, _rRt_, _Rt_); psxMemWrite32(regs_, _oB_, _rRt_); } }
+ 
+ static void doSWL(psxRegisters *regs, u32 rt, u32 addr) {
+ 	u32 val = regs->GPR.r[rt];
+@@ -1027,12 +1039,21 @@ OP(psxCOP2) {
+ 	u32 rt = _Rt_, rd = _Rd_, rs = _Rs_;
+ 	if (rs & 0x10) {
+ 		gteDispatch(&regs_->CP2, code);
++		if ((code & 0x3f) == 0x01 || (code & 0x3f) == 0x30)
++			fine_rtp_after(&regs_->CP2, code);
++		else if ((code & 0x3f) == 0x06)
++			fine_nclip_after(&regs_->CP2);
+ 		return;
+ 	}
+ 	switch (rs) {
+-		case 0x00: doLoad(regs_, rt, MFC2(&regs_->CP2, rd)); break; // MFC2
++		case 0x00:
++			doLoad(regs_, rt, MFC2(&regs_->CP2, rd)); // MFC2
++			if (IS_SXY(rd)) fine_fetch(rd, rt);
++			break;
+ 		case 0x02: doLoad(regs_, rt, regs_->CP2C.r[rd]);     break; // CFC2
+-		case 0x04: MTC2(&regs_->CP2, regs_->GPR.r[rt], rd);  break; // MTC2
++		case 0x04:
++			if (IS_SXY(rd)) fine_give(rd, regs_->GPR.r[rt], rt);
++			MTC2(&regs_->CP2, regs_->GPR.r[rt], rd);  break; // MTC2
+ 		case 0x06: CTC2(&regs_->CP2, regs_->GPR.r[rt], rd);  break; // CTC2
+ 		case 0x08:
+ 		case 0x0c: log_unhandled("BC2 %08x @%08x\n", code, regs_->pc - 4);
+@@ -1047,6 +1068,7 @@ OP(psxCOP2_stall) {
+ }
+ 
+ OP(gteLWC2) {
++	if (IS_SXY(_Rt_)) fine_read(_oB_, _Rt_);
+ 	MTC2(&regs_->CP2, psxMemRead32(regs_, _oB_), _Rt_);
+ }
+ 
+@@ -1058,10 +1080,11 @@ OP(gteLWC2_stall) {
+ OP(gteLWC2e_stall) {
+ 	gteCheckStall(0);
+ 	if (checkLD(regs_, _oB_, 3))
+-		MTC2(&regs_->CP2, psxMemRead32(regs_, _oB_), _Rt_);
++		gteLWC2(regs_, code);
+ }
+ 
+ OP(gteSWC2) {
++	if (IS_SXY(_Rt_)) fine_store(_oB_, _Rt_);
+ 	psxMemWrite32(regs_, _oB_, MFC2(&regs_->CP2, _Rt_));
+ }
+ 
 diff --git a/plugins/gpu_neon/psx_gpu_if.c b/plugins/gpu_neon/psx_gpu_if.c
 index a8e5e93..e24a7d0 100644
 --- a/plugins/gpu_neon/psx_gpu_if.c
