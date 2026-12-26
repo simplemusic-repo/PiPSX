@@ -99,10 +99,16 @@ static bool MountData (void)
 	return r == FR_OK;
 }
 
+#define UNFINISHED "SD:/sys/unfinished.tmp"
 static void CopyStarterFiles (bool bOverwrite)
 {
 	if (f_mount (&s_Boot, "SD2:", 1) != FR_OK) return;
+	// this file is there as long as not everything is
+	static FIL Mark;
+	f_mkdir ("SD:/sys");
+	if (f_open (&Mark, UNFINISHED, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) f_close (&Mark);
 	bool bOK = CopyTree ("SD2:/data", "SD:", bOverwrite);
+	if (bOK) f_unlink (UNFINISHED);
 	CLogger::Get ()->Write (From, bOK ? LogNotice : LogError, "starter files %s", bOK ? "copied" : "NOT complete");
 	f_mount (0, "SD2:", 0);
 }
@@ -126,7 +132,7 @@ bool StorageInit (CDevice *pCard, u64 ullCardSize, TStorageProgress *pProgress)
 		pLog->Write (From, LogNotice, "data partition %u MB", Le32 (p2 + 12) / 2048);
 		// power lost between formatting and copying
 		FILINFO Info;
-		if (f_stat ("SD:/sys", &Info) != FR_OK) CopyStarterFiles (false);
+		if (f_stat ("SD:/sys", &Info) != FR_OK || f_stat (UNFINISHED, &Info) == FR_OK) CopyStarterFiles (false);
 		return true;
 	}
 

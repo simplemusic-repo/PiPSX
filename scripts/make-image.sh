@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Build the SD card image: a small FAT32 boot partition and the exFAT data partition
-# (DATA_MB, 1 GB), ready for games to be copied onto it on a computer.
-# DATA_MB=0: without it; the Pi then makes one at the first start, over the whole card.
-# For tests: TESTGAMES="file file" puts games on it, TESTINI=file the settings.
+# Build the SD card image: only a small FAT32 boot partition. The Pi makes the exFAT
+# data partition PIPSX at the first start, over the whole rest of the card.
+# Beside it "Update PiPSX vX.zip": only the kernel, for a card that is in use already.
+# For tests: TESTGAMES="file file" puts games on it, TESTINI=file the settings; then
+# the image has a data partition (DATA_MB, 1 GB) already.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 NAME=${NAME:-PiPSX-v$VERSION}
@@ -10,21 +11,24 @@ OUT=$WORK/out; IMG=$OUT/$NAME.img; FW=$WORK/firmware
 K=$WORK/build/rpi4/kernel8-rpi4.img
 grep -qa "PiPSX v$VERSION" "$K" || { echo "$K is not v$VERSION: build it first" >&2; exit 1; }
 mkdir -p "$OUT"; rm -f "$IMG" "$IMG.zip"
-DATA_MB=${DATA_MB:-1024}
-truncate -s $((128 + DATA_MB))M "$IMG"
+BOOT_MB=41
+if [[ -n ${TESTGAMES:-}${TESTINI:-} ]]; then DATA_MB=${DATA_MB:-1024}; else DATA_MB=${DATA_MB:-0}; fi
+[[ $DATA_MB = 0 ]] || BOOT_MB=128		# mkdata.c takes the second partition
+truncate -s $((BOOT_MB + DATA_MB))M "$IMG"
 if [[ $DATA_MB != 0 ]]; then
-	parted -s "$IMG" mklabel msdos mkpart primary fat32 1MiB 128MiB mkpart primary ntfs 128MiB 100% set 1 boot on 2>/dev/null
+	parted -s "$IMG" mklabel msdos mkpart primary fat32 1MiB ${BOOT_MB}MiB mkpart primary ntfs ${BOOT_MB}MiB 100% set 1 boot on 2>/dev/null
 else
 	parted -s "$IMG" mklabel msdos mkpart primary fat32 1MiB 100% set 1 boot on 2>/dev/null
 fi
 P="$IMG@@1M"
-mformat -i "$P" -F -v PIPSXBOOT ::
+mformat -i "$P" -F -c 1 -T $(((BOOT_MB - 1) * 2048)) -h 255 -s 63 -H 2048 -v PIPSXBOOT ::
 mcopy -i "$P" "$FW"/{start4.elf,fixup4.dat,LICENCE.broadcom,COPYING.linux} "$FW"/bcm2711*.dtb ::
-mcopy -i "$P" "$PX_ROOT"/image/{config.txt,hdmi.txt,cmdline.txt,README.txt} "$PX_ROOT/LICENSE" ::
+mcopy -i "$P" "$PX_ROOT"/image/{config.txt,hdmi.txt,cmdline.txt} "$PX_ROOT/LICENSE" ::
 mcopy -i "$P" "$K" ::
 D=$(mktemp -d)/data; trap 'rm -rf "${D%/data}"' EXIT
 mkdir -p "$D"/{games,bios,saves,states,scr,sys/bt,sys/wlan}
-cp "$PX_ROOT/image/README.txt" "$D/"
+sed 's/$/\r/' "$PX_ROOT/image/README.txt" > "$D/README.txt"		# line ends for Windows
+mcopy -i "$P" "$D/README.txt" ::
 cp "$PX_ROOT"/image/bt/* "$D/sys/bt/"
 cp "$PX_ROOT"/image/wlan/* "$D/sys/wlan/"
 : > "$D/sys/log.txt"		# the log is on as long as this file is there
@@ -38,5 +42,11 @@ if [[ $DATA_MB != 0 ]]; then
 	cc -O2 -w -I"$T" -o "$T/mkdata" "$PX_ROOT/scripts/mkdata.c" "$T/ff.c" "$T/ffunicode.c"
 	"$T/mkdata" "$IMG" "$D"
 fi
-[[ -n ${NOZIP:-} ]] || (cd "$OUT" && python3 -c "import zipfile; zipfile.ZipFile('$NAME.img.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9).write('$NAME.img')")
+[[ -n ${NOZIP:-} ]] || (cd "$OUT" && 7z a -tzip -mx=9 -bd "$NAME.img.zip" "$NAME.img") >/dev/null
+if [[ -z ${NOZIP:-} ]]; then		# zip: every Windows opens it (7z is 0.2 MB smaller, but Windows 10 cannot)
+	U="$OUT/Update PiPSX v$VERSION.zip"
+	rm -f "$OUT"/Update\ PiPSX*
+	(cd "$(dirname "$K")" && 7z a -tzip -mx=9 -bd "$U" kernel8-rpi4.img) >/dev/null
+	ls -l "$U"
+fi
 ls -l "$OUT/$NAME".*

@@ -4,7 +4,7 @@
 <p align="center"><i>All four processor cores, no Linux underneath</i></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-v0.11-2b6cb0" alt="v0.07">
+<img src="https://img.shields.io/badge/version-v0.12-2b6cb0" alt="v0.07">
 <img src="https://img.shields.io/badge/Raspberry%20Pi-4%20%2F%20400-c51a4a" alt="Raspberry Pi 4 / 400">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL%203-3c873a" alt="GPL 3"></a>
 </p>
@@ -13,15 +13,30 @@ The Pi starts straight into the list of games, without an operating system under
 from [PCSX-ReARMed](https://github.com/libretro/pcsx_rearmed), the access to the Pi's hardware from
 [Circle](https://github.com/rsta2/circle).
 
-> Early stage of development (v0.11). For trying out: runs on a Pi 400, but only few games have been tried so far.
+> Early stage of development (v0.12). For trying out: runs on a Pi 400, but only few games have been tried so far.
 
 <p align="center"><img src="docs/screens/menu.png" width="48%" alt="The menu"> <img src="docs/screens/game.png" width="48%" alt="The menu during a game"></p>
 
 ## Quick start
 
-1. Write the image `PiPSX-v0.11.img` to an SD card, for example with the Raspberry Pi Imager
-2. Copy your games to the folder `games` of the drive **PIPSX** (1 GB)
-3. Put the card into the Pi 4 / 400, connect a monitor to HDMI 0 and a controller, switch on
+1. Write the image `PiPSX-v0.12.img` to an SD card, for example with the Raspberry Pi Imager
+2. Put the card into the Pi 4 / 400, connect a monitor to HDMI 0 and a controller, switch on. **At the first start**
+   PiPSX makes its data partition **PIPSX** over the whole rest of the card, with all folders. This takes a few seconds
+3. Copy your games to the folder `games`: over the network (see below), or switch off and put the card into the computer
+
+To update a card that is in use already, only replace `kernel8-rpi4.img` on the drive PIPSXBOOT with the one from
+*Update PiPSX v…*. Games and settings stay.
+
+### Over the network
+
+Menu > *Network*: switch WLAN on, choose your network, enter its password. The Pi then appears under "Network" in
+the Windows Explorer and the Mac Finder:
+
+- the drive `\\PIPSX\pipsx` (Mac: `smb://pipsx.local/pipsx`), any user name, password `pipsx` (can be changed in the menu)
+- the file page in any browser, also on a phone: `http://pipsx.local` or the address from the menu
+
+Shared are `games`, `bios`, `saves`, `states` and `scr`, for reading and writing, and the log. New games appear in the
+list by themselves.
 
 Games and BIOS are **not included**. Use the discs and the console you own.
 Formats: `.cue` + `.bin`, `.chd`, `.pbp`, `.iso`, `.img`, `.ccd`, `.mds`, `.m3u` for several discs, `.exe`.
@@ -41,7 +56,7 @@ cross chooses (a small arrow: it opens a list), circle or left goes back, L1 / R
 - controllers over USB and Bluetooth (DualShock 4, Switch Pro and others), joysticks at the GPIO;
   a controller nobody knows asks for its buttons once
 - sound over HDMI, USB or the jack
-- WLAN: the card as a network drive and in the browser
+- WLAN: the folders of the card as a network drive and in the browser
 
 Keyboard as player 1: arrows, X C S D = cross circle square triangle, Q R = L1 R1, W E = L2 R2, Enter = Start, Space = Select.
 *Print* makes a screenshot.
@@ -77,10 +92,9 @@ On Linux (x86-64) with `git curl make python3 mtools parted gcc`:
 ```
 scripts/setup.sh          # toolchain, Circle, PCSX-ReARMed, firmware
 scripts/build-kernel.sh
-scripts/make-image.sh     # work/out/PiPSX-v0.11.img
+scripts/make-image.sh     # work/out/PiPSX-v0.12.img
 ```
 
-`DATA_MB=0 scripts/make-image.sh` makes a small image; the Pi then sets up the drive PIPSX over the whole card at the first start.
 
 ## Licences and thanks
 

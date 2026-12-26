@@ -1238,7 +1238,7 @@ draw_main(void)
             middle(1, x0 + w / 2, 300, T("Noch keine Spiele da.", "No games yet."), TEXT);
             middle(0, x0 + w / 2, 346, T("Spiele in den Ordner games auf der Karte kopieren:", "Copy games to the folder games on the card:"), DIM);
             middle(0, x0 + w / 2, 374, ".chd  .cue + .bin  .pbp  .iso  .m3u  .exe", DIM);
-            middle(0, x0 + w / 2, 402, T("Am PC oder über das Netzwerk.", "With a PC, or over the network."), DIM);
+            middle(0, x0 + w / 2, 402, T("Am PC, oder ohne Umstecken übers Netzwerk: Bereich Netzwerk, WLAN.", "With a PC, or without moving the card: Network, WLAN."), DIM);
         }
         snprintf(b, sizeof b, T(SYM_CROSS " Starten   " SYM_CIRCLE " Bereiche   " SYM_TRIANGLE " nächster Buchstabe   " SYM_SQUARE " neu einlesen   L2/R2 blättern",
                                 SYM_CROSS " Start   " SYM_CIRCLE " Areas   " SYM_TRIANGLE " next letter   " SYM_SQUARE " read again   L2/R2 page"));
@@ -1456,6 +1456,16 @@ menu_dirty(void)
     } else if (!was && d) dirty = 1;
     was = d;
     if (depth < 0 && !psx_running() && !d) open_menu();         /* without a game there is only the menu */
+    if (depth >= 0 && !d && px_net_changed()) {                 /* games came over the network */
+        char now[sizeof last_game] = "";
+        if (area == A_GAMES && at >= 0 && at < ngames) snprintf(now, sizeof now, "%s", games[at].path);
+        find_games();
+        if (area == A_GAMES) {
+            for (int i = 0; i < ngames; i++) if (!strcmp(games[i].path, now)) at = i;
+            if (at >= ngames) at = ngames ? ngames - 1 : 0;
+        }
+        dirty = 1;
+    }
     if (message[0] && px_micros() > message_until) { message[0] = 0; dirty = 1; }
     return dirty;
 }

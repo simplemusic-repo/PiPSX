@@ -26,6 +26,9 @@ extern "C" { static void Remember (const char *pPath); }
 static FIL s_File;
 static char s_Open[420];			// "": none
 static bool s_bWrite;
+static bool s_bChanged;				// somebody put, moved or deleted files over the network
+static unsigned s_nChanged;			// when
+static void Changed (void) { s_bChanged = true; s_nChanged = CTimer::GetClockTicks (); }
 
 static void CloseFile (void) { if (s_Open[0]) { f_close (&s_File); s_Open[0] = 0; } }
 
@@ -181,6 +184,7 @@ int bm_fat_write_at (bm_file_t *f, uint64_t nOffset, const void *pData, uint32_t
 	}
 	f->size = f_size (&s_File);
 	f->clus = f->size ? 2 : 0;
+	Changed ();
 	return 0;
 }
 
@@ -216,6 +220,7 @@ int bm_fat_create (const char *pDir, const char *pName, int bDir, bm_file_t *pOu
 		if (r != FR_OK) return Error (r);
 	}
 	Remember (Full + 6);
+	Changed ();
 	return bm_fat_find (Full, pOut);
 }
 
@@ -228,6 +233,7 @@ int bm_fat_delete (const char *pPath)
 	FILINFO Info;
 	FRESULT r = f_stat (Path, &Info);
 	if (r == FR_OK) r = f_unlink (Path);
+	if (r == FR_OK) Changed ();
 	return r == FR_DENIED && Info.fattrib & AM_DIR ? BM_FAT_E_NOTEMPTY : Error (r);
 }
 
@@ -242,7 +248,7 @@ int bm_fat_rename (const char *pFrom, const char *pToDir, const char *pName)
 	if (!Name (pFrom, From, sizeof From) || !Name (To, Path, sizeof Path)) return BM_FAT_E_NAME;
 	CloseFile ();
 	FRESULT r = f_rename (From, Path);
-	if (r == FR_OK) Remember (To + 6);
+	if (r == FR_OK) { Remember (To + 6); Changed (); }
 	return Error (r);
 }
 
@@ -258,6 +264,14 @@ int bm_fat_space (uint64_t *pTotal, uint64_t *pFree)
 }
 
 // ---------------- the rest ----------------
+
+// once for each time something changed and it has been quiet since: the list of games is read again
+extern "C" int px_net_changed (void)
+{
+	if (!s_bChanged || CTimer::GetClockTicks () - s_nChanged < 2500000) return 0;
+	s_bChanged = false;
+	return 1;
+}
 
 int net_english (void) { return options.language; }
 uint32_t net_emmc_clock (void) { return CMachineInfo::Get ()->GetClockRate (CLOCK_ID_EMMC); }

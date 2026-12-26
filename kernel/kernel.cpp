@@ -259,6 +259,7 @@ void CKernel::FollowRate (void)
 
 void CKernel::RestartPi (void)
 {
+	bm_wlan_sign_off ();			// the router would keep the connection for minutes
 	FilesSync ();
 	m_LogBuffer.Flush ();
 	StorageClose ();
@@ -268,6 +269,7 @@ void CKernel::RestartPi (void)
 // Like Linux: a watchdog reset into the firmware's halt partition (63).
 void CKernel::PowerOff (void)
 {
+	bm_wlan_sign_off ();
 	FilesSync ();
 	m_LogBuffer.Flush ();
 	StorageClose ();

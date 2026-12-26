@@ -59,6 +59,7 @@ const char *psx_pauses(void);                       /* for the log: the game its
 unsigned psx_longest(void);                         /* the longest time for one picture since it was asked last, us */
 int  FilesLoading(void);                            /* the kernel: a game is being read into memory, 1 + the MB so far; 0: no */
 int  psx_rate(void);                                /* of the console, in thousandths of Hz, 0: no game */
+int  px_net_changed(void);                          /* once after files came, went or changed over the network */
 int  px_in_use(const char *path);                   /* for the network: 1: this file is being played */
 extern int px_folder_mounts;
 extern const uint8_t px_font[256 * 16];
