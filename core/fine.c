@@ -47,7 +47,9 @@ typedef struct { corner_t c[WAYS]; } set_t;             /* the newest first; whe
 static set_t   *corners;
 static uint32_t clock_ = 1000, frames[8], now;          /* counts the corners; where the last frames began */
 
-typedef struct { float x, y, z; } exact_t;              /* z 0: nothing known */
+/* z 0: nothing known; u, v: what the texture has there more than its whole number;
+   box (at the first corner): the part of the texture the surface has as a whole */
+typedef struct { float x, y, z, u, v; uint32_t box; } exact_t;
 static exact_t *exact;                                  /* for each word of the queue */
 
 static inline unsigned set_of(int x, int y) { return (x & 0xFF) | (y & 0x7F) << 8; }
@@ -171,6 +173,112 @@ together(const corner_t *best[4], int n)
     return 1;
 }
 
+unsigned   fine_count[5];       /* polygons for the log: all corners followed, some, found by their place, nothing known; parts put together again */
+
+/* A game that divides a near surface itself (into 4 or 16 parts, one after the other in the
+   memory) takes whole numbers for the new corners and what the texture has there: by up to a
+   point off, and with each step elsewhere. When such parts are found, the four or three outer
+   corners say where the ones in between really are. */
+static unsigned char  part_u[2][2][16][4], part_v[2][2][16][4];  /* [corners - 3][16 parts?][part][corner], 4 = the whole side */
+static void
+part_tables(void)
+{
+    static const unsigned char tri[4][3][2] = { { {0,0}, {1,0}, {0,1} }, { {1,0}, {2,0}, {1,1} }, { {0,1}, {1,1}, {0,2} }, { {1,1}, {0,1}, {1,0} } };
+    for (int k = 0; k < 16; k++)
+        for (int c = 0; c < 4; c++) {
+            int a = k >> 2, b = k & 3;
+            /* four corners: like a Z, in the large and in the small */
+            part_u[1][1][k][c] = (a & 1) * 2 + (b & 1) + (c & 1); part_v[1][1][k][c] = (a >> 1) * 2 + (b >> 1) + (c >> 1);
+            if (k < 4) { part_u[1][0][k][c] = ((k & 1) + (c & 1)) * 2; part_v[1][0][k][c] = ((k >> 1) + (c >> 1)) * 2; }
+            if (c == 3) continue;
+            if (k < 4) { part_u[0][0][k][c] = tri[k][c][0] * 2; part_v[0][0][k][c] = tri[k][c][1] * 2; }
+            /* the corner c of the small one within the large one */
+            int s = tri[b][c][0], t = tri[b][c][1], o = 2 - s - t;
+            part_u[0][1][k][c] = (o * tri[a][0][0] + s * tri[a][1][0] + t * tri[a][2][0]);
+            part_v[0][1][k][c] = (o * tri[a][0][1] + s * tri[a][1][1] + t * tri[a][2][1]);
+        }
+}
+
+typedef struct { double x, y, w, u, v; } outer_t;
+static struct { uint32_t first, step, when, size, xy[4]; outer_t c[4]; } whole[256];
+
+static outer_t
+outer_of(const uint32_t *p, uint32_t word)              /* p: its word with the position */
+{
+    const stored_t *t = &stored[word];
+    double w = t->z > 0 ? t->z : t->z + FINE_SPACE;
+    return (outer_t) { t->z > 0 ? t->x * w : t->x, t->z > 0 ? t->y * w : t->y, w, p[1] & 255, p[1] >> 8 & 255 };
+}
+
+static outer_t
+between(const outer_t *c, int n, int s, int t)
+{
+    double a = s / 4., b = t / 4., k[4] = { (1 - a) * (1 - b), a * (1 - b), (1 - a) * b, a * b };
+    if (n == 3) { k[0] = 1 - a - b; k[1] = a; k[2] = b; }
+    outer_t o = { 0, 0, 0, 0, 0 };
+    for (int i = 0; i < n; i++) { o.x += k[i] * c[i].x; o.y += k[i] * c[i].y; o.w += k[i] * c[i].w; o.u += k[i] * c[i].u; o.v += k[i] * c[i].v; }
+    return o;
+}
+
+static void
+whole_again(const uint32_t *list, uint32_t word, const unsigned char *at, int n, unsigned pos)
+{
+    const uint32_t cmd = list[0] >> 24, step = at[1] - at[0], len = 2 + (step == 2 ? n * 2 : n * 3 - 1);        /* with the tag in front */
+    for (int big = 1; big >= 0; big--) {
+        const int size = big ? 16 : 4;
+        const unsigned char (*pu)[4] = part_u[n - 3][big], (*pv)[4] = part_v[n - 3][big];
+        for (int i = 0; i < size; i++) {
+            if (word < i * len || word + (size - i) * len >= RAM / 4) continue;
+            const uint32_t *b = list - i * len, first = word - i * len;
+            /* a look at the first ones is enough for nearly all */
+            if (b[at[1]] != b[len + at[0]] || b[at[2]] != b[2 * len + at[0]] || b[0] >> 24 != cmd || b[len] >> 24 != cmd) continue;
+            if (big && b[len + at[1]] != b[4 * len + at[0]]) continue;
+            /* where the outer corners are */
+            int op[4] = { 0, big ? 5 : 1, big ? 10 : 2, n == 4 ? size - 1 : 0 };
+            __typeof__(&whole[0]) h = &whole[(first ^ first >> 8) & 255];
+            int same = h->first == first && h->step == len && h->when == now && h->size == (uint32_t) size;
+            for (int c = 0; c < n && same; c++) same = h->xy[c] == b[op[c] * len + at[c]];
+            if (!same) {
+                outer_t o[4];
+                int ok = 1;
+                for (int c = 0; c < n; c++) o[c] = outer_of(b + op[c] * len + at[c], first + op[c] * len + at[c]);
+                for (int k = 0; k < size && ok; k++) {
+                    ok = b[k * len] >> 24 == cmd;
+                    for (int c = 0; c < n && ok; c++) {
+                        const uint32_t *p = b + k * len + at[c];
+                        const stored_t *t = &stored[first + k * len + at[c]];
+                        if (t->z == 0 || t->xy != p[0]) { ok = 0; break; }
+                        outer_t is = outer_of(p, first + k * len + at[c]), to = between(o, n, pu[k][c], pv[k][c]);
+                        ok = fabs(is.w - to.w) < 4 && fabs(is.x - to.x) < 4096 && fabs(is.y - to.y) < 4096
+                             && to.u - is.u > -0.01 && to.u - is.u < 1.01 && to.v - is.v > -0.01 && to.v - is.v < 1.01;
+                    }
+                }
+                if (!ok) continue;
+                h->first = first; h->step = len; h->when = now; h->size = size;
+                for (int c = 0; c < n; c++) { h->xy[c] = b[op[c] * len + at[c]]; h->c[c] = o[c]; }
+            }
+            for (int c = 0; c < n; c++) {
+                outer_t  to = between(h->c, n, pu[i][c], pv[i][c]);
+                exact_t *e = &exact[(pos + at[c]) & (QUEUE - 1)];
+                e->u = to.u - (list[at[c] + 1] & 255); e->v = to.v - (list[at[c] + 1] >> 8 & 255);
+                if (e->z > 0 && to.w >= 1) { e->x = to.x / to.w; e->y = to.y / to.w; e->z = to.w; }
+                else { e->x = to.x; e->y = to.y; e->z = to.w - FINE_SPACE; }
+            }
+            int u0 = 255, u1 = 0, v0 = 255, v1 = 0;
+            for (int c = 0; c < n; c++) {
+                int u = (int) h->c[c].u, v = (int) h->c[c].v;
+                if (u < u0) u0 = u;
+                if (u > u1) u1 = u;
+                if (v < v0) v0 = v;
+                if (v > v1) v1 = v;
+            }
+            exact[(pos + at[0]) & (QUEUE - 1)].box = u0 | u1 << 8 | v0 << 16 | (uint32_t) v1 << 24;
+            fine_count[4]++;
+            return;
+        }
+    }
+}
+
 static int followed;            /* does it work with this game that they are followed through the memory? */
 struct fine_odd fine_odd;
 static void
@@ -180,7 +288,6 @@ odd(const uint32_t *list, const unsigned char *at, int n, unsigned pos)
     fine_odd.n = n;
     for (int i = 0; i < n; i++) { fine_odd.xy[i] = list[at[i]]; fine_odd.z[i] = exact[(pos + at[i]) & (QUEUE - 1)].z; }
 }
-unsigned   fine_count[4];       /* polygons for the log: all corners followed, some, found by their place, nothing known */
 static void
 note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
 {
@@ -188,6 +295,8 @@ note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
     int      k[4], hits = 0, many = 0;
     uint32_t oldest = frames[(now - 6) & 7];
     size_t   ram = (const char *) list - fine_ram;
+    for (int i = 0; i < n; i++) exact[(pos + at[i]) & (QUEUE - 1)].u = exact[(pos + at[i]) & (QUEUE - 1)].v = 0;
+    exact[(pos + at[0]) & (QUEUE - 1)].box = 0;
     if (ram < RAM - 64) {
         const stored_t *t[4];
         for (int i = 0; i < n; i++) {
@@ -199,6 +308,7 @@ note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
             if (followed < 2000) followed += 4;
             if (trust < 4000 && ++trust > 1000) fine_deep = cfg.steady == 2;
             for (int i = 0; i < n; i++) { exact_t *e = &exact[(pos + at[i]) & (QUEUE - 1)]; e->x = t[i]->x; e->y = t[i]->y; e->z = t[i]->z; }
+            if (fine_deep && list[0] >> 26 & 1) whole_again(list, ram >> 2, at, n, pos);
             return;
         }
         if (hits) {                                     /* the rest by its place, at about the same depth */
@@ -972,6 +1082,73 @@ cut_triangle(const prim_t *base, const sp *a, const sp *b, const sp *c)
     for (int i = 1; i + 1 < n; i++) triangle(base, &o[0], &o[i], &o[i + 1]);
 }
 
+/* Four corners with a texture that are no parallelogram (a rock, a slope): the console draws
+   two triangles, and a line in the texture has a bend where they meet. Many games divide such
+   a surface when it comes near, into 4 and then 16, and each time the bends are elsewhere: the
+   texture creeps over the surface as one walks. So it is divided here, always and as finely as
+   needed; that is what the division of the game leads to, however far it goes. */
+static double
+side_of(const sp *a, const sp *b, const sp *c)
+{
+    return a->x * (b->y * c->w - c->y * b->w) + b->x * (c->y * a->w - a->y * c->w) + c->x * (a->y * b->w - b->y * a->w);
+}
+
+#define PARTS 8
+static int
+parts(const sp *s)                                      /* into how many along each side? */
+{
+    double w = (s[0].w + s[1].w + s[2].w + s[3].w) / 4, least = w / 4;
+    for (int i = 0; i < 4; i++) if (s[i].w > least && s[i].w < w) w = s[i].w;
+    if (w < 1) w = 1;
+    const double mx = (s[0].x + s[1].x + s[2].x + s[3].x) / 4 / w, my = (s[0].y + s[1].y + s[2].y + s[3].y) / 4 / w;
+#define SKEW(e) (s[0].e + s[3].e - s[1].e - s[2].e)
+    double dw = SKEW(w), dx = (fabs(SKEW(x)) + fabs(mx * dw)) / w, dy = (fabs(SKEW(y)) + fabs(my * dw)) / w;
+    double du = fabs(SKEW(u)) + fabs(SKEW(v)), far = dx + dy;
+    if (du > 1.5) {                                     /* the same in the texture; 1 comes from rounding */
+        double tu = fabs(s[3].u - s[0].u) + fabs(s[3].v - s[0].v) + fabs(s[2].u - s[1].u) + fabs(s[2].v - s[1].v);
+        double tx = fabs(s[3].x - s[0].x) + fabs(s[3].y - s[0].y) + fabs(s[2].x - s[1].x) + fabs(s[2].y - s[1].y);
+        far += du * tx / w / (tu > 1 ? tu : 1);
+    }
+#undef SKEW
+    far *= S / 4.;                                      /* so far off, in points, is the middle */
+    if (far < 0.75) return 1;
+    /* only if it is not folded: all four halves show the same side */
+    double a = side_of(&s[0], &s[1], &s[2]), b = side_of(&s[1], &s[3], &s[2]), c = side_of(&s[0], &s[1], &s[3]), d = side_of(&s[0], &s[3], &s[2]);
+    if (!((a > 0 && b > 0 && c > 0 && d > 0) || (a < 0 && b < 0 && c < 0 && d < 0))) return 1;
+    int n = 2;
+    while (n < PARTS && far > 0.75 * n * n) n++;
+    return n;
+}
+
+static void
+divided(const prim_t *base, const sp *s, int n, int cut)
+{
+    sp    g[PARTS + 1][PARTS + 1];
+    pt    o[PARTS + 1][PARTS + 1];
+    double near = fmin(fmin(s[0].w, s[1].w), fmin(s[2].w, s[3].w));
+    for (int j = 0; j <= n; j++)
+        for (int i = 0; i <= n; i++) {
+            const double a = (double) i / n, b = (double) j / n, k[4] = { (1 - a) * (1 - b), a * (1 - b), (1 - a) * b, a * b };
+            sp *p = &g[j][i];
+            for (int e = 0; e < 8; e++) {
+                ((double *) p)[e] = 0;
+                for (int c = 0; c < 4; c++) ((double *) p)[e] += k[c] * ((const double *) &s[c])[e];
+            }
+            if (cut) continue;
+            float q = (float) (near / p->w);
+            o[j][i] = (pt) { (float) ((p->x / p->w + ofs_x) * S), (float) ((p->y / p->w + ofs_y) * S), (float) p->r, (float) p->g, (float) p->b, (float) p->u * q, (float) p->v * q, q };
+        }
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < n; i++)
+            if (cut) {
+                cut_triangle(base, &g[j][i], &g[j][i + 1], &g[j + 1][i]);
+                cut_triangle(base, &g[j][i + 1], &g[j + 1][i], &g[j + 1][i + 1]);
+            } else {
+                triangle(base, &o[j][i], &o[j][i + 1], &o[j + 1][i]);
+                triangle(base, &o[j][i + 1], &o[j + 1][i], &o[j + 1][i + 1]);
+            }
+}
+
 static void
 polygon(const uint32_t *list, int cmd, int pos)
 {
@@ -980,6 +1157,7 @@ polygon(const uint32_t *list, int cmd, int pos)
     pt  v[4];
     float z[4], px[4], py[4], zmin = 1e30f;
     sp    s[4];
+    float tu[4], tv[4];
     struct { float x, y; } flat[4];
     int   space = 0, all = 0;
     prim_t base;
@@ -1029,9 +1207,11 @@ polygon(const uint32_t *list, int cmd, int pos)
         v[i].r = c & 255; v[i].g = c >> 8 & 255; v[i].b = c >> 16 & 255;
         v[i].q = 1;
         if (tex) {
-            int tu = list[at[i] + 1] & 255, tv = list[at[i] + 1] >> 8 & 255;
-            v[i].u = tu; v[i].v = tv;
-            u0 = imin(u0, tu); u1 = imax(u1, tu); v0 = imin(v0, tv); v1 = imax(v1, tv);
+            int a = list[at[i] + 1] & 255, b = list[at[i] + 1] >> 8 & 255;
+            u0 = imin(u0, a); u1 = imax(u1, a); v0 = imin(v0, b); v1 = imax(v1, b);
+            const exact_t *e = pos >= 0 && cfg.steady == 2 ? &exact[(pos + at[i]) & (QUEUE - 1)] : NULL;
+            if (e && !i && e->box) { u0 = e->box & 255; u1 = e->box >> 8 & 255; v0 = e->box >> 16 & 255; v1 = e->box >> 24; }
+            v[i].u = tu[i] = e ? a + e->u : a; v[i].v = tv[i] = e ? b + e->v : b;
         }
     }
     /* one corner of a flat surface is missing: the others say how deep it lies there */
@@ -1079,11 +1259,17 @@ polygon(const uint32_t *list, int cmd, int pos)
     }
     common(&base, cmd);
     if (cfg.steady && (known >= 2 || cut) && !(base.flags & HALF)) base.flags |= GROW;
-    if (cut) {
+    const int skew = tex && n == 4 && all == 4 && cfg.steady == 2;
+    if (cut || skew)
         for (int i = 0; i < n; i++) {
             s[i].r = v[i].r; s[i].g = v[i].g; s[i].b = v[i].b;
-            s[i].u = tex ? list[at[i] + 1] & 255 : 0; s[i].v = tex ? list[at[i] + 1] >> 8 & 255 : 0;
+            s[i].u = tex ? tu[i] : 0; s[i].v = tex ? tv[i] : 0;
         }
+    if (skew) {
+        int m = parts(s);
+        if (m > 1) { base.flags |= DEPTH; divided(&base, s, m, cut); return; }
+    }
+    if (cut) {
         cut_triangle(&base, &s[0], &s[1], &s[2]);
         if (n == 4) cut_triangle(&base, &s[1], &s[2], &s[3]);
         return;
@@ -1321,6 +1507,7 @@ fine_setup(const fine_config *c, uint16_t *v)
     if (!corners) corners = calloc(SETS, sizeof *corners);
     if (!stored)  stored  = calloc((RAM + SMALL) / 4, sizeof *stored);
     if (!exact)   exact   = calloc(QUEUE, sizeof *exact);
+    part_tables();
     if (!prims)   prims   = malloc(PRIMS * sizeof *prims);
     if (!page_mem) {
         page_mem = aligned((size_t) PAGES * 65536 * 4, &page_raw);
