@@ -6,11 +6,11 @@
 # the image has a data partition (DATA_MB, 1 GB) already.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
-NAME=${NAME:-PiPSX-v$VERSION}
+NAME=${NAME:-PiPSX v$VERSION}
 OUT=$WORK/out; IMG=$OUT/$NAME.img; FW=$WORK/firmware
 K=$WORK/build/rpi4/kernel8-rpi4.img
 grep -qa "PiPSX v$VERSION" "$K" || { echo "$K is not v$VERSION: build it first" >&2; exit 1; }
-mkdir -p "$OUT"; rm -f "$IMG" "$IMG.zip"
+mkdir -p "$OUT"; rm -f "$IMG" "$OUT/$NAME.zip"
 BOOT_MB=41
 if [[ -n ${TESTGAMES:-}${TESTINI:-} ]]; then DATA_MB=${DATA_MB:-1024}; else DATA_MB=${DATA_MB:-0}; fi
 [[ $DATA_MB = 0 ]] || BOOT_MB=128		# mkdata.c takes the second partition
@@ -42,7 +42,7 @@ if [[ $DATA_MB != 0 ]]; then
 	cc -O2 -w -I"$T" -o "$T/mkdata" "$PX_ROOT/scripts/mkdata.c" "$T/ff.c" "$T/ffunicode.c"
 	"$T/mkdata" "$IMG" "$D"
 fi
-[[ -n ${NOZIP:-} ]] || (cd "$OUT" && 7z a -tzip -mx=9 -bd "$NAME.img.zip" "$NAME.img") >/dev/null
+[[ -n ${NOZIP:-} ]] || (cd "$OUT" && 7z a -tzip -mx=9 -bd "$NAME.zip" "$NAME.img") >/dev/null
 if [[ -z ${NOZIP:-} ]]; then		# zip: every Windows opens it (7z is 0.2 MB smaller, but Windows 10 cannot)
 	U="$OUT/Update PiPSX v$VERSION.zip"
 	rm -f "$OUT"/Update\ PiPSX*

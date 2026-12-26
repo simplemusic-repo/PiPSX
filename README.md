@@ -19,7 +19,7 @@ from [PCSX-ReARMed](https://github.com/libretro/pcsx_rearmed), the access to the
 
 ## Quick start
 
-1. Write the image `PiPSX-v0.12.img` to an SD card, for example with the Raspberry Pi Imager
+1. Write the image `PiPSX v0.12.img` to an SD card, for example with the Raspberry Pi Imager
 2. Put the card into the Pi 4 / 400, connect a monitor to HDMI 0 and a controller, switch on. **At the first start**
    PiPSX makes its data partition **PIPSX** over the whole rest of the card, with all folders. This takes a few seconds
 3. Copy your games to the folder `games`: over the network (see below), or switch off and put the card into the computer
@@ -92,7 +92,7 @@ On Linux (x86-64) with `git curl make python3 mtools parted gcc`:
 ```
 scripts/setup.sh          # toolchain, Circle, PCSX-ReARMed, firmware
 scripts/build-kernel.sh
-scripts/make-image.sh     # work/out/PiPSX-v0.12.img
+scripts/make-image.sh     # work/out/PiPSX v0.12.img
 ```
 
 
