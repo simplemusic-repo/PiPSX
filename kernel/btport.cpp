@@ -149,7 +149,7 @@ void PadsUpdate (CDeviceNameService &rNames)
 			}
 		}
 		u32 nSeen = nBits | (x < -16000 ? PAD_LEFT : 0) | (x > 16000 ? PAD_RIGHT : 0) | (y < -16000 ? PAD_UP : 0) | (y > 16000 ? PAD_DOWN : 0);
-		if (bThere && nSeen != s_nLast[k] && s_nLogged < 200)	// what PiPSX makes of the pad, for the log
+		if (bThere && nSeen != s_nLast[k] && s_nLogged < 60)	// what PiPSX makes of the pad, for the log
 		{
 			s_nLogged++;
 			CLogger::Get ()->Write ("pad", LogNotice, "pad %u%s: buttons %03x, cross %s%s%s%s", i + 1, k >= 4 ? "b" : "", nSeen & 0x1FFF,

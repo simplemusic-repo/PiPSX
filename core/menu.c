@@ -40,7 +40,7 @@ static const struct { const char *name; int *v; int max; } ini[] = {
     { "volume", &options.volume, 10 }, { "shape", &options.shape, SHAPE_COUNT - 1 }, { "border", &options.border, 2 },
     { "follow", &options.follow, 1 }, { "bluetooth", &options.bluetooth, 1 }, { "gpiojoy", &options.gpiojoy, 2 },
     { "resolution", &options.res, 3 }, { "steady", &options.steady, 2 }, { "textures", &options.texture, 2 }, { "colors", &options.colors, 1 }, { "filter", &options.filter, FILTER_COUNT - 1 }, { "dither", &options.dither, 1 }, { "skip", &options.skip, 1 }, { "smooth", &options.smooth, 2 },
-    { "reverb", &options.reverb, 1 }, { "bootlogo", &options.bootlogo, 1 }, { "hle", &options.hle, 1 }, { "sharedcard", &options.sharedcard, 1 }, { "slowcd", &options.slowcd, 1 },
+    { "reverb", &options.reverb, 1 }, { "bootlogo", &options.bootlogo, 1 }, { "hle", &options.hle, 1 }, { "sharedcard", &options.sharedcard, 1 }, { "slowcd", &options.slowcd, 1 }, { "clock", &options.clock, 2 },
     { "padtype1", &options.padtype[0], PADTYPE_COUNT - 1 }, { "padtype2", &options.padtype[1], PADTYPE_COUNT - 1 }, { "swap", &options.swap, 1 }
 };
 #define INI (int) (sizeof ini / sizeof *ini)
@@ -88,6 +88,15 @@ options_save(void)
             fprintf(f, " %s\n", options.mapname[m]);
         }
     fclose(f);
+}
+
+/* for the log */
+void
+options_text(char *b, size_t size)
+{
+    size_t n = 0;
+    b[0] = 0;
+    for (int i = 0; i < INI && n < size; i++) n += snprintf(b + n, size - n, "%s%s %d", i ? ", " : "", ini[i].name, *ini[i].v);
 }
 
 /* all but the language and the controllers that have been set up */
@@ -255,7 +264,7 @@ background(void)
 
 /* ---------------- what is on the screen ---------------- */
 
-enum { MAIN, STATES, NETS, WRITE, ASSIGN, ASK };
+enum { MAIN, STATES, NETS, WRITE, ASSIGN, ASK, LIST };
 static int screen[6], depth = -1;       /* screens on top of each other, -1: closed */
 static int dirty;
 static int area, inside, at, first;     /* inside: the cursor is on the right */
@@ -268,7 +277,7 @@ enum { R_NONE, R_RESUME, R_SAVE, R_LOAD, R_DISC, R_RESET, R_STOP,
        R_LEVEL, R_RES, R_STEADY, R_TEXTURE, R_COLORS, R_FILTER, R_DITHER, R_SKIP, R_FOLLOW, R_SHAPE, R_BORDER, R_SPEED,
        R_OUT, R_PLAYS, R_VOLUME, R_SMOOTH, R_REVERB, R_TONE,
        R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, R_BTPAIRED, R_BTDEV,
-       R_BIOS = R_BTDEV + 6, R_HLE, R_LOGO, R_CARD, R_CDTIME,
+       R_BIOS = R_BTDEV + 6, R_HLE, R_LOGO, R_CARD, R_CDTIME, R_CLOCK,
        R_WLAN, R_NETNAME, R_NETSTATE, R_WEB, R_SHARE, R_SHAREPW,
        R_LANGUAGE, R_PI, R_VERSION, R_DEFAULTS, R_RESTART, R_OFF };
 static int rows[24], nrows;
@@ -419,7 +428,7 @@ build(void)
     static const int pic[]   = { R_LEVEL, R_RES, R_STEADY, R_TEXTURE, R_COLORS, R_DITHER, R_FILTER, R_SKIP, R_FOLLOW, R_SHAPE, R_BORDER, R_SPEED, 0 };
     static const int snd[]   = { R_OUT, R_PLAYS, R_VOLUME, R_SMOOTH, R_REVERB, R_TONE, 0 };
     static const int pad[]   = { R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, 0 };
-    static const int con[]   = { R_BIOS, R_HLE, R_LOGO, R_CARD, R_CDTIME, 0 };
+    static const int con[]   = { R_BIOS, R_HLE, R_LOGO, R_CARD, R_CDTIME, R_CLOCK, 0 };
     static const int net[]   = { R_WLAN, R_NETNAME, R_NETSTATE, R_WEB, R_SHARE, R_SHAREPW, 0 };
     static const int sys[]   = { R_LANGUAGE, R_PI, R_VERSION, R_DEFAULTS, R_RESTART, R_OFF, 0 };
     static const int *const all[AREAS] = { game, NULL, pic, snd, pad, con, net, sys };
@@ -525,6 +534,7 @@ label(int r)
         case R_BTPAIRED: return T("  Gekoppelte vergessen", "  forget paired");
         case R_BIOS:     return T("BIOS-Dateien", "BIOS files");
         case R_CDTIME:   return T("Suchen auf der CD", "Searching on the disc");
+        case R_CLOCK:    return T("Prozessor der Konsole", "Processor of the console");
         case R_HLE:      return T("Immer eingebautes BIOS", "Always built-in BIOS");
         case R_LOGO:     return T("Startbild der Konsole", "Console start-up picture");
         case R_CARD:     return T("Memory Card 1", "Memory card 1");
@@ -563,7 +573,7 @@ net_state(void)
     }
 }
 
-/* change: 1: left and right do something */
+/* change: 1: cross changes it, at once or with a list */
 static const char *
 value(int r, int *change)
 {
@@ -626,6 +636,7 @@ value(int r, int *change)
             snprintf(b, sizeof b, "%d", bios_files);
             return b;
         case R_CDTIME:   CH options.slowcd ? T("wie die Konsole", "as the console") : T("schnell", "fast");
+        case R_CLOCK:    CH options.clock == 0 ? T("wie im Original", "as it was") : options.clock == 1 ? T("schneller", "faster") : T("viel schneller", "much faster");
         case R_HLE:      CH onoff(options.hle);
         case R_LOGO:     CH onoff(options.bootlogo);
         case R_CARD:     CH options.sharedcard ? T("eine für alle Spiele", "one for all games") : T("eine pro Spiel", "one for each game");
@@ -690,73 +701,121 @@ run_game(int i)
     dirty = 1;
 }
 
-/* d: -1, 1: left, right; 0: cross */
-static void
-act(int r, int d)
+/* ---- rows with a choice: cross opens a list of what there is ---- */
+
+static int list_row, list_n, list_at;
+
+/* where a choice is kept, and how many there are; what is only on or off is not here */
+static int *
+choice(int r, int *n)
 {
-    int s = d ? d : 1;
-    dirty = 1;
-    if (r >= R_BTDEV && r < R_BTDEV + 6) { if (!d) bt_pair(r - R_BTDEV); return; }
     switch (r) {
-        case R_LEVEL: {
-            int l = level();
-            l = l < 0 ? (s > 0 ? 1 : 0) : (l + s + LEVELS) % LEVELS;
-            options.res = levels[l][0]; options.steady = levels[l][1]; options.texture = levels[l][2]; options.colors = levels[l][3];
-            build();
-            break;
-        }
-        case R_RES:      options.res = (options.res + s + 4) % 4; break;
-        case R_STEADY:   options.steady = (options.steady + s + 3) % 3; break;
-        case R_TEXTURE:  options.texture = (options.texture + s + 3) % 3; break;
-        case R_COLORS:   options.colors ^= 1; build(); break;
-        case R_FILTER:   options.filter = (options.filter + s + FILTER_COUNT) % FILTER_COUNT; break;
-        case R_DITHER:   options.dither ^= 1; break;
-        case R_SKIP:     options.skip ^= 1; break;
-        case R_FOLLOW:   options.follow ^= 1; break;
-        case R_SHAPE:    options.shape = wrap(options.shape + s, SHAPE_COUNT); break;
-        case R_BORDER:   options.border = wrap(options.border + s, 3); break;
-        case R_SPEED:    options.speed ^= 1; break;
-        case R_OUT:      options.sound = wrap(options.sound + s, SND_COUNT); break;
-        case R_VOLUME:   options.volume += s; if (options.volume > 10) options.volume = d ? 10 : 0; if (options.volume < 0) options.volume = 0; break;
-        case R_SMOOTH:   options.smooth = wrap(options.smooth + s, 3); break;
-        case R_REVERB:   options.reverb ^= 1; break;
-        case R_TYPE1:    options.padtype[0] = wrap(options.padtype[0] + s, PADTYPE_COUNT); break;
-        case R_TYPE2:    options.padtype[1] = wrap(options.padtype[1] + s, PADTYPE_COUNT); break;
-        case R_SWAP:     options.swap ^= 1; break;
-        case R_GPIO:     options.gpiojoy = wrap(options.gpiojoy + s, 3); break;
-        case R_BT:       options.bluetooth ^= 1; build(); break;
-        case R_CDTIME:   options.slowcd ^= 1; break;
-        case R_HLE:      options.hle ^= 1; if (psx_running()) say(T("Gilt ab dem nächsten Start des Spiels.", "Takes effect when the game is started again.")); break;
-        case R_LOGO:     options.bootlogo ^= 1; if (!bios_files) say(T("Das Startbild gibt es nur mit einer BIOS-Datei im Ordner bios.", "This needs a BIOS file in the folder bios.")); break;
-        case R_CARD:     options.sharedcard ^= 1; if (psx_running()) say(T("Gilt ab dem nächsten Start des Spiels.", "Takes effect when the game is started again.")); break;
-        case R_WLAN:     bm_wlan_cfg_set_on(!bm_wlan_cfg_on()); break;
-        case R_LANGUAGE: options.language ^= 1; break;
-        case R_DISC:     if (d || psx_discs() > 1) psx_do(DO_DISC, wrap(psx_disc() + s, psx_discs()), NULL); break;
-        default:
-            if (d) return;
-            switch (r) {
-                case R_RESUME:   close_menu(); return;
-                case R_SAVE:     states(1); return;
-                case R_LOAD:     states(0); return;
-                case R_RESET: case R_STOP: case R_DEFAULTS: case R_OFF: case R_RESTART: case R_BTPAIRED: ask(r); return;
-                case R_TONE:     menu_action(ACT_TONE); return;
-                case R_BTSCAN:   if (bt_ready()) bt_scan(); return;
-                case R_ASSIGN: {
-                    int p = player_slot(0);
-                    if (p < 0) say(T("Bitte zuerst einen Controller anschließen.", "Please connect a controller first."));
-                    else start_assign(p);
-                    return;
-                }
-                case R_NETNAME:
-                    if (!bm_wlan_cfg_on()) bm_wlan_cfg_set_on(1);
-                    else bm_wlan_request_scan();
-                    slot = 0;
-                    push(NETS);
-                    return;
-                case R_SHAREPW:  write_text(R_SHAREPW, T("Kennwort der Freigabe", "Password of the share"), bm_net_smb_password()); return;
-            }
+        case R_RES:      *n = 4; return &options.res;
+        case R_STEADY:   *n = 3; return &options.steady;
+        case R_TEXTURE:  *n = 3; return &options.texture;
+        case R_FILTER:   *n = FILTER_COUNT; return &options.filter;
+        case R_SHAPE:    *n = SHAPE_COUNT; return &options.shape;
+        case R_BORDER:   *n = 3; return &options.border;
+        case R_OUT:      *n = SND_COUNT; return &options.sound;
+        case R_VOLUME:   *n = 11; return &options.volume;
+        case R_SMOOTH:   *n = 3; return &options.smooth;
+        case R_TYPE1:    *n = PADTYPE_COUNT; return &options.padtype[0];
+        case R_TYPE2:    *n = PADTYPE_COUNT; return &options.padtype[1];
+        case R_GPIO:     *n = 3; return &options.gpiojoy;
+        case R_CDTIME:   *n = 2; return &options.slowcd;
+        case R_CLOCK:    *n = 3; return &options.clock;
+        case R_CARD:     *n = 2; return &options.sharedcard;
+        case R_LANGUAGE: *n = 2; return &options.language;
+        default:         *n = 0; return NULL;
     }
-    if (options.gpiojoy && r == R_GPIO) say(T("Belegung wie bei BMC64: 1: BCM 17 18 27 22 23, 2: BCM 5 6 12 13 19", "Wired as for BMC64: 1: BCM 17 18 27 22 23, 2: BCM 5 6 12 13 19"));
+}
+
+static void
+choose(int r, int i)
+{
+    int n, *v = choice(r, &n);
+    if (r == R_LEVEL) { options.res = levels[i][0]; options.steady = levels[i][1]; options.texture = levels[i][2]; options.colors = levels[i][3]; }
+    else if (v) *v = i;
+}
+
+/* what is said in the list for i */
+static void
+choice_text(int r, int i, char *b, size_t size)
+{
+    int change;
+    if (r == R_DISC) { snprintf(b, size, "CD %d", i + 1); return; }
+    px_options keep = options;
+    choose(r, i);
+    snprintf(b, size, "%s", value(r, &change));
+    options = keep;
+}
+
+static int
+open_list(int r)
+{
+    int n, *v = choice(r, &n);
+    if (r == R_LEVEL) { n = LEVELS; list_at = level() < 0 ? 2 : level(); }
+    else if (r == R_DISC) { n = psx_discs(); list_at = psx_disc(); }
+    else if (v) list_at = *v;
+    if (n < 2) return 0;
+    if (list_at < 0 || list_at >= n) list_at = 0;
+    list_row = r;
+    list_n   = n;
+    push(LIST);
+    return 1;
+}
+
+static void
+listed(void)
+{
+    depth--;
+    if (list_row == R_DISC) { if (list_at != psx_disc()) psx_do(DO_DISC, list_at, NULL); return; }
+    int was = options.sharedcard;
+    choose(list_row, list_at);
+    build();
+    if (was != options.sharedcard && psx_running()) say(T("Gilt ab dem nächsten Start des Spiels.", "Takes effect when the game is started again."));
+    if (list_row == R_GPIO && options.gpiojoy) say(T("Belegung wie bei BMC64: 1: BCM 17 18 27 22 23, 2: BCM 5 6 12 13 19", "Wired as for BMC64: 1: BCM 17 18 27 22 23, 2: BCM 5 6 12 13 19"));
+}
+
+/* cross on a row */
+static void
+act(int r)
+{
+    dirty = 1;
+    if (r >= R_BTDEV && r < R_BTDEV + 6) { bt_pair(r - R_BTDEV); return; }
+    if (open_list(r)) return;
+    switch (r) {
+        case R_COLORS:   options.colors ^= 1; build(); return;
+        case R_DITHER:   options.dither ^= 1; return;
+        case R_SKIP:     options.skip ^= 1; return;
+        case R_FOLLOW:   options.follow ^= 1; return;
+        case R_SPEED:    options.speed ^= 1; return;
+        case R_REVERB:   options.reverb ^= 1; return;
+        case R_SWAP:     options.swap ^= 1; return;
+        case R_BT:       options.bluetooth ^= 1; build(); return;
+        case R_HLE:      options.hle ^= 1; if (psx_running()) say(T("Gilt ab dem nächsten Start des Spiels.", "Takes effect when the game is started again.")); return;
+        case R_LOGO:     options.bootlogo ^= 1; if (!bios_files) say(T("Das Startbild gibt es nur mit einer BIOS-Datei im Ordner bios.", "This needs a BIOS file in the folder bios.")); return;
+        case R_WLAN:     bm_wlan_cfg_set_on(!bm_wlan_cfg_on()); return;
+        case R_RESUME:   close_menu(); return;
+        case R_SAVE:     states(1); return;
+        case R_LOAD:     states(0); return;
+        case R_RESET: case R_STOP: case R_DEFAULTS: case R_OFF: case R_RESTART: case R_BTPAIRED: ask(r); return;
+        case R_TONE:     menu_action(ACT_TONE); return;
+        case R_BTSCAN:   if (bt_ready()) bt_scan(); return;
+        case R_ASSIGN: {
+            int p = player_slot(0);
+            if (p < 0) say(T("Bitte zuerst einen Controller anschließen.", "Please connect a controller first."));
+            else start_assign(p);
+            return;
+        }
+        case R_NETNAME:
+            if (!bm_wlan_cfg_on()) bm_wlan_cfg_set_on(1);
+            else bm_wlan_request_scan();
+            slot = 0;
+            push(NETS);
+            return;
+        case R_SHAREPW:  write_text(R_SHAREPW, T("Kennwort der Freigabe", "Password of the share"), bm_net_smb_password()); return;
+    }
 }
 
 static void
@@ -812,6 +871,13 @@ press(int k)
             else if (k == K_CROSS) answered();
             else if (k == K_CIRCLE) depth--;
             return;
+        case LIST:
+            if (k == K_UP) move(&list_at, list_n, -1);
+            else if (k == K_DOWN) move(&list_at, list_n, 1);
+            else if (k == K_CROSS) listed();
+            else if (k == K_CIRCLE || k == K_LEFT) depth--;
+            else if (k == K_HOME || k == K_START) { depth--; close_menu(); }
+            return;
         case STATES:
             if (k == K_LEFT) move(&slot, SLOTS, -1);
             else if (k == K_RIGHT) move(&slot, SLOTS, 1);
@@ -826,7 +892,7 @@ press(int k)
             int n = bm_wlan_count();
             if (k == K_UP) move(&slot, n, -1);
             else if (k == K_DOWN) move(&slot, n, 1);
-            else if (k == K_CIRCLE) { depth--; slot = 0; }
+            else if (k == K_CIRCLE || k == K_LEFT) { depth--; slot = 0; }
             else if (k == K_SQUARE) bm_wlan_request_scan();
             else if (k == K_CROSS && slot < n) {
                 const bm_wlan_net_t *w = bm_wlan_net(slot);
@@ -868,12 +934,11 @@ press(int k)
     int n = area == A_GAMES ? ngames : nrows;
     if (k == K_UP) move(&at, n, -1);
     else if (k == K_DOWN) move(&at, n, 1);
-    else if (k == K_CIRCLE) inside = 0;
+    else if (k == K_CIRCLE || k == K_LEFT) inside = 0;      /* left and right only lead from one place to another */
     else if (area == A_GAMES) {
         int page = list_rows() - 1;
-        if (k == K_LEFT && at <= page) inside = 0;      /* from the first page to the areas */
-        else if (k == K_LEFT || k == K_L2) at = at > page ? at - page : 0;
-        else if (k == K_RIGHT || k == K_R2) at = at + page < n ? at + page : n ? n - 1 : 0;
+        if (k == K_L2) at = at > page ? at - page : 0;
+        else if (k == K_R2) at = at + page < n ? at + page : n ? n - 1 : 0;
         else if (k == K_CROSS) run_game(at);
         else if (k == K_SQUARE) { find_games(); build(); }
         else if (k == K_TRIANGLE) {             /* on to the next first letter */
@@ -881,11 +946,7 @@ press(int k)
             while (n && (a = (a + 1) % n) != at && !strncasecmp(games[a].name, games[at].name, 1)) ;
             at = a;
         }
-    } else if (at < n) {
-        if (k == K_LEFT) act(rows[at], -1);
-        else if (k == K_RIGHT) act(rows[at], 1);
-        else if (k == K_CROSS) act(rows[at], 0);
-    }
+    } else if (at < n && k == K_CROSS) act(rows[at]);
 }
 
 /* the keyboard as player 1: arrows, X C S D for cross circle square triangle,
@@ -1135,6 +1196,8 @@ hints(const char *s)
     print(0, 32, H - 40, s, DIM, W - 64);
 }
 
+static int row_y, row_h;                /* where the row of the cursor is */
+
 static void
 draw_main(void)
 {
@@ -1177,8 +1240,8 @@ draw_main(void)
             middle(0, x0 + w / 2, 374, ".chd  .cue + .bin  .pbp  .iso  .m3u  .exe", DIM);
             middle(0, x0 + w / 2, 402, T("Am PC oder über das Netzwerk.", "With a PC, or over the network."), DIM);
         }
-        snprintf(b, sizeof b, T(SYM_CROSS " Starten   " SYM_CIRCLE " Bereiche   " SYM_TRIANGLE " nächster Buchstabe   " SYM_SQUARE " neu einlesen   L1/R1 Bereich",
-                                SYM_CROSS " Start   " SYM_CIRCLE " Areas   " SYM_TRIANGLE " next letter   " SYM_SQUARE " read again   L1/R1 area"));
+        snprintf(b, sizeof b, T(SYM_CROSS " Starten   " SYM_CIRCLE " Bereiche   " SYM_TRIANGLE " nächster Buchstabe   " SYM_SQUARE " neu einlesen   L2/R2 blättern",
+                                SYM_CROSS " Start   " SYM_CIRCLE " Areas   " SYM_TRIANGLE " next letter   " SYM_SQUARE " read again   L2/R2 page"));
         hints(b);
         return;
     }
@@ -1189,19 +1252,20 @@ draw_main(void)
         uint32_t c = on ? DARK : TEXT;
         if (on) box(x0 + 8, yy, w - 16, rh - 4, 10, PICK, 256);
         const char *v = value(rows[i], &change);
-        int e = print(face, x0 + 26, yy + in, label(rows[i]), c, 0), r = x0 + w - 26, room = r - e - 24 - (change ? 48 : 0);
+        int e = print(face, x0 + 26, yy + in, label(rows[i]), c, 0), r = x0 + w - 26, room = r - e - 24 - 26, n;
         if (!v[0]) continue;
-        if (change && on) { right(face, r, yy + in, SYM_RIGHT, c); r -= 26; }
-        else if (change) r -= 26;
+        /* a small arrow: there is a list */
+        if (rows[i] == R_LEVEL || rows[i] == R_DISC || choice(rows[i], &n)) right(face, r, yy + in, SYM_DOWN, on ? DARK : DIM);
+        r -= 26;
         int vw = width(face, v);
         if (vw > room) vw = room;
         print(face, r - vw, yy + in, v, on ? DARK : change ? BLUE : DIM, room);
-        if (change && on) right(face, r - vw - 6, yy + in, SYM_LEFT, c);
+        if (on) row_y = yy, row_h = rh;
     }
-    snprintf(b, sizeof b, psx_running() ? T(SYM_CROSS " Auswählen   " SYM_LEFT SYM_RIGHT " Ändern   " SYM_CIRCLE " Zurück   L1/R1 Bereich   Start: weiterspielen",
-                                            SYM_CROSS " Select   " SYM_LEFT SYM_RIGHT " Change   " SYM_CIRCLE " Back   L1/R1 area   Start: resume")
-                                        : T(SYM_CROSS " Auswählen   " SYM_LEFT SYM_RIGHT " Ändern   " SYM_CIRCLE " Zurück   L1/R1 Bereich",
-                                            SYM_CROSS " Select   " SYM_LEFT SYM_RIGHT " Change   " SYM_CIRCLE " Back   L1/R1 area"));
+    snprintf(b, sizeof b, psx_running() ? T(SYM_CROSS " Auswählen   " SYM_CIRCLE " oder " SYM_LEFT " Zurück   L1/R1 Bereich   Start: weiterspielen",
+                                            SYM_CROSS " Select   " SYM_CIRCLE " or " SYM_LEFT " Back   L1/R1 area   Start: resume")
+                                        : T(SYM_CROSS " Auswählen   " SYM_CIRCLE " oder " SYM_LEFT " Zurück   L1/R1 Bereich",
+                                            SYM_CROSS " Select   " SYM_CIRCLE " or " SYM_LEFT " Back   L1/R1 area"));
     hints(b);
 }
 
@@ -1318,6 +1382,31 @@ draw_ask(void)
     }
 }
 
+/* the choices of a row, below it or above */
+static void
+draw_list(void)
+{
+    char b[100];
+    int  w = 200, rh = 44, h = list_n * rh + 16, now = -1, n, *v = choice(list_row, &n);
+    now = list_row == R_LEVEL ? level() : list_row == R_DISC ? psx_disc() : v ? *v : -1;
+    for (int i = 0; i < list_n; i++) { choice_text(list_row, i, b, sizeof b); if (width(1, b) + 84 > w) w = width(1, b) + 84; }
+    int x = W - 24 - 12 - w, y = row_y + row_h;
+    if (y + h > H - 56) y = row_y - h - 4 >= 80 ? row_y - h - 4 : H - 56 - h;
+    if (y < 8) y = 8;
+    for (int i = 0; i < W * H; i++) px[i] = mix(px[i], 0, 90);
+    box(x - 2, y - 2, w + 4, h + 4, 14, PICK, 256);
+    box(x, y, w, h, 12, PANEL, 256);
+    for (int i = 0; i < list_n; i++) {
+        int yy = y + 8 + i * rh, on = i == list_at;
+        if (on) box(x + 8, yy, w - 16, rh - 4, 9, PICK, 256);
+        if (i == now) box(x + 22, yy + 15, 10, 10, 5, GREEN, 256);       /* as it is */
+        choice_text(list_row, i, b, sizeof b);
+        print(1, x + 46, yy + (rh - 4 - px_faces[1].height) / 2, b, on ? DARK : TEXT, 0);
+    }
+    box(0, H - 48, W, 48, 0, BACK2, 256);
+    hints(T(SYM_CROSS " Übernehmen   " SYM_CIRCLE " oder " SYM_LEFT " Zurück", SYM_CROSS " Take this   " SYM_CIRCLE " or " SYM_LEFT " Back"));
+}
+
 void
 menu_draw(uint32_t *pixels)
 {
@@ -1326,6 +1415,7 @@ menu_draw(uint32_t *pixels)
     dirty = 0;
     int s = top();
     if (s == ASK) { draw_main(); draw_ask(); }
+    else if (s == LIST) { draw_main(); draw_list(); }
     else if (s == STATES) draw_states();
     else if (s == NETS) draw_nets();
     else if (s == WRITE) draw_write();

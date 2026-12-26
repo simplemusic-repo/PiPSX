@@ -8,6 +8,7 @@
 #include <circle/multicore.h>
 #include <circle/timer.h>
 #include "files.h"
+#include "../core/menu.h"
 #include <circle/string.h>
 #include <circle/util.h>
 #include <fatfs/ff.h>
@@ -196,7 +197,13 @@ void FilesThread (void *)
 	for (;;)
 	{
 		u64 t = CTimer::GetClockTicks64 ();
-		if (t - nLast >= 2000000) { nLast = t; FilesSync (); FilesFlushLog (); t = CTimer::GetClockTicks64 (); }
+		if (t - nLast >= 2000000)
+		{
+			static unsigned s_nTurn;
+			nLast = t;
+			FilesSync ();			// memory cards: soon
+			if (menu_is_open () || ++s_nTurn % 5 == 0) FilesFlushLog ();
+		}
 		s_nLoading = LoadUnit ();
 		px_go ();
 		// most of the time belongs to the others

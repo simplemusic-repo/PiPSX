@@ -19,6 +19,7 @@ public:
 	void Status (const char *pText);	// small line below it
 	void Blink (void);			// its three dots; called by the timer, 100 times a second
 	bool IsSplash (void) const { return m_bSplash; }
+	unsigned Behind (unsigned *pMissed);	// us a picture waited at most, and how many were never shown
 	void Update (void);			// core 0: shows a new picture if there is one
 	void Show (const u32 *pPixels, unsigned w, unsigned h);	// at once, instead of the PC
 	void Redraw (void);			// the last picture of the PC again
@@ -48,6 +49,8 @@ private:
 	void Draw (const u32 *pPixels, unsigned nPitch, unsigned w, unsigned h, unsigned nFilter = 0, unsigned nLines = 0);
 
 	void DrawCorner (u8 *pPage);
+	bool IsShown (void);
+	unsigned m_nBehind = 0, m_nDrawn = 0;
 	void WaitShown (void);			// the page to draw into is no longer on the monitor
 	void Flipped (void);			// a new page has been handed to the monitor
 

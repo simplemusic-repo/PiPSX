@@ -1,6 +1,7 @@
 /* menu.h -- the menu of PiPSX and its settings */
 #ifndef MENU_H
 #define MENU_H
+#include <stddef.h>
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
@@ -37,6 +38,7 @@ typedef struct {
     int reverb;
     int bootlogo;               /* start through the BIOS with its picture */
     int hle;                    /* always the built-in BIOS */
+    int clock;                  /* processor of the console: 0 as it was, 1 faster, 2 much faster */
     int slowcd;                 /* 1: the laser takes as long as on the console */
     int sharedcard;             /* slot 1: one card for all games instead of one for each */
     int padtype[2];             /* PADTYPE_ */
@@ -47,6 +49,7 @@ typedef struct {
 extern px_options options;      /* sys/pipsx.ini */
 void options_load(void);
 void options_save(void);
+void options_text(char *b, size_t size);     /* all of them, for the log */
 void options_defaults(void);
 
 /* scan codes set 1, 0x100: with E0; 1: the key belongs to the menu */

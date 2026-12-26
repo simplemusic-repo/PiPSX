@@ -25,9 +25,10 @@
 
 // pictures go from the PC to the screen over three buffers: one is written,
 // one is shown, the third holds the newest finished one
-struct TPicture { unsigned w, h, lines; u32 Pixels[MAXW * MAXH]; };
+struct TPicture { unsigned w, h, lines, nTime; u32 Pixels[MAXW * MAXH]; };
 static TPicture *s_Picture[3];
 static unsigned s_nWrite = 0, s_nRead = 1;
+static volatile unsigned s_nMissed;		// pictures that were never shown
 static volatile unsigned s_nReady = 2;		// bit 2: not shown yet
 static u32 s_Line[2][1920 + 16] __attribute__ ((aligned (64)));
 static u16 s_Left[1920];
@@ -41,8 +42,11 @@ extern "C" void px_picture (const u32 *pPixels, unsigned nPitch, unsigned w, uns
 	p->w = w;
 	p->h = h;
 	p->lines = px_lines;
+	p->nTime = CTimer::GetClockTicks ();
 	for (unsigned y = 0; y < h; y++) memcpy (p->Pixels + y * w, pPixels + y * nPitch, w * 4);
-	s_nWrite = __atomic_exchange_n (&s_nReady, s_nWrite | 4, __ATOMIC_ACQ_REL) & 3;
+	unsigned nOld = __atomic_exchange_n (&s_nReady, s_nWrite | 4, __ATOMIC_ACQ_REL);
+	if (nOld & 4) s_nMissed = s_nMissed + 1;
+	s_nWrite = nOld & 3;
 }
 
 static unsigned GetEDID (u8 *pBuffer)
@@ -202,6 +206,17 @@ void CDisplayPC::WaitShown (void)
 	m_nFlipTicks = 0;
 }
 
+// the same without waiting: core 0 has other things to do meanwhile
+bool CDisplayPC::IsShown (void)
+{
+	if (!m_nFlipTicks || m_nBaseRate < 20000) return true;
+	u32 nLine = read32 (HVS_DISPSTAT1) & 0xFFF;
+	bool bShown = nLine < m_nFlipLine || CTimer::GetClockTicks () - m_nFlipTicks >= 21000;	// longer than a picture at 48 Hz
+	m_nFlipLine = nLine;
+	if (bShown) m_nFlipTicks = 0;
+	return bShown;
+}
+
 void CDisplayPC::Flipped (void)
 {
 	if (m_nBaseRate < 20000) return;
@@ -283,6 +298,7 @@ unsigned CDisplayPC::Follow (unsigned nRate)
 
 unsigned CDisplayPC::Follow (unsigned nRate) { return 0; }
 void CDisplayPC::WaitShown (void) { }
+bool CDisplayPC::IsShown (void) { return true; }
 void CDisplayPC::Measure (void) { }
 void CDisplayPC::Flipped (void) { }
 
@@ -429,6 +445,7 @@ void CDisplayPC::Draw (const u32 *pPixels, unsigned nPitch, unsigned w, unsigned
 	DrawCorner ((u8 *) (uintptr) m_pFrameBuffer->GetBuffer () + (size_t) m_nPage * m_nHeight * nPitchOut);
 	DataSyncBarrier ();
 	m_pFrameBuffer->SetVirtualOffset (0, m_nPage * m_nHeight);
+	m_nDrawn = CTimer::GetClockTicks ();
 	Flipped ();
 }
 
@@ -467,7 +484,7 @@ void CDisplayPC::SetCorner (const char *pText)
 	if (strcmp (m_Corner, pText) == 0) return;
 	strncpy (m_Corner, pText, sizeof m_Corner - 1);
 	m_nCornerOld = m_nPages;
-	Redraw ();
+	if (CTimer::GetClockTicks () - m_nDrawn > 200000) Redraw ();	// else it comes with the next picture
 }
 
 void CDisplayPC::Hold (bool bHold)
@@ -487,9 +504,21 @@ void CDisplayPC::Redraw (void)
 
 void CDisplayPC::Show (const u32 *pPixels, unsigned w, unsigned h) { m_bSplash = false; Draw (pPixels, w, w, h); }
 
+// how the last seconds were, for the log
+unsigned CDisplayPC::Behind (unsigned *pMissed)
+{
+	static unsigned s_nWas;
+	unsigned n = m_nBehind, nMissed = s_nMissed;
+	*pMissed = nMissed - s_nWas;
+	s_nWas = nMissed;
+	m_nBehind = m_nMaxUs = 0;
+	return n;
+}
+
 void CDisplayPC::Update (void)
 {
 	if (!(s_nReady & 4)) return;
+	if (m_nPages <= 2 && !IsShown ()) return;	// the newest one is taken when there is room for it
 	s_nRead = __atomic_exchange_n (&s_nReady, s_nRead, __ATOMIC_ACQ_REL) & 3;
 	unsigned t = CTimer::GetClockTicks ();
 	const TPicture *p = s_Picture[s_nRead];
@@ -504,6 +533,8 @@ void CDisplayPC::Update (void)
 	if (p->w && p->h) Draw (p->Pixels, p->w, p->w, p->h, m_nFilter, p->lines);
 	t = CTimer::GetClockTicks () - t;
 	if (t > m_nMaxUs) m_nMaxUs = t;
+	unsigned nBehind = CTimer::GetClockTicks () - p->nTime;
+	if (nBehind > m_nBehind) m_nBehind = nBehind;
 	m_nShown++;
 }
 

@@ -70,6 +70,7 @@ option(const char *k)
     if (IS("neon_enhancement_enable")) return "disabled";       /* fine.c does it better */
     if (IS("dithering"))               return ON(options.dither);
     if (IS("frameskip_type"))          return options.skip ? "auto" : "disabled";
+    if (IS("psxclock"))                return options.clock == 1 ? "75" : options.clock == 2 ? "100" : "auto";
     if (IS("spu_interpolation"))       return options.smooth == 0 ? "off" : options.smooth == 1 ? "simple" : "gaussian";
     if (IS("spu_reverb"))              return ON(options.reverb);
     if (IS("bios"))                    return options.hle ? "HLE" : "auto";
@@ -349,6 +350,7 @@ start(const char *path)
     controllers();
     lowered = 0;
     improve();
+    { char b[700]; options_text(b, sizeof b); px_log("options: %s", b); }
     return 1;
 }
 
@@ -455,6 +457,39 @@ int psx_rate(void)  { return running ? (int) (fps * 1000 + 0.5) : 0; }
 
 unsigned psx_longest(void) { unsigned t = longest; longest = 0; return t; }
 
+/* The game stands still although the console runs at full speed: it waits for something,
+   mostly the disc. frames: of the console, since its last picture. */
+extern unsigned cdr_commands;
+extern unsigned char cdr_last[8];
+static volatile unsigned pause_most, pause_count, low_fps = 999;
+
+static void
+stood_still(unsigned frames, unsigned commands)
+{
+    static int told;
+    unsigned ms = (unsigned) (frames * 1000 / fps);
+    if (ms > pause_most) pause_most = ms;
+    if (ms < 120) return;
+    pause_count++;
+    if (told >= 80 || ms > 2000) return;
+    told++;
+    char b[60];
+    int  n = 0, k = commands > 8 ? 8 : (int) commands;
+    b[0] = 0;
+    for (int i = k; i > 0; i--) n += snprintf(b + n, sizeof b - n, " %02x", cdr_last[(cdr_commands - i) & 7]);
+    px_log("the game stood still for %u ms, %u disc commands:%s", ms, commands, b);
+}
+
+const char *
+psx_pauses(void)
+{
+    static char b[100];
+    snprintf(b, sizeof b, "game: %u fps at least, longest pause %u ms, %u over 120 ms", low_fps == 999 ? 0 : low_fps, pause_most, pause_count);
+    pause_most = pause_count = 0;
+    low_fps = 999;
+    return b;
+}
+
 static void
 request(void)
 {
@@ -465,7 +500,7 @@ request(void)
         case DO_RESET:   if (running) retro_reset(); break;
         case DO_SAVE:    ok = running && state_save(arg_n); break;
         case DO_LOAD:    ok = running && state_load(arg_n); break;
-        case DO_OPTIONS: changed = 1; lowered = 0; cdr_quick = !options.slowcd; if (running) { controllers(); improve(); } break;
+        case DO_OPTIONS: changed = 1; lowered = 0; cdr_quick = !options.slowcd; if (running) { controllers(); improve(); char b[700]; options_text(b, sizeof b); px_log("options: %s", b); } break;
         case DO_DISC:
             ok = running && has_disc && disc.set_eject_state(true) && disc.set_image_index(arg_n);
             /* the game has to see the lid open for a while */
@@ -496,14 +531,22 @@ psx_main(void *unused)
         }
         if (psx_input[1].there != there) { there = psx_input[1].there; controllers(); }
         if (audio_status) {
-            int have = px_audio_fill(sound), full = 44100 / 10;
-            audio_status(true, have > full ? 100 : have * 100 / full, have < 44100 / 60);
+            /* Pictures are left out only when it really is too slow. How much sound is waiting
+               says nothing: it is fetched in larger pieces, and after the menu it is empty. */
+            int late = px_micros() > next + 30000;
+            audio_status(true, late ? 0 : 100, late);
         }
         fine_frame();
         uint64_t begin = px_micros();
         retro_run();
         begin = px_micros() - begin;
         if (begin > longest) longest = begin;
+        static unsigned still, seen_pics, seen_commands;
+        still++;
+        if (pictures != seen_pics) {
+            stood_still(still, cdr_commands - seen_commands);
+            seen_pics = pictures; seen_commands = cdr_commands; still = 0;
+        }
         frames++;
 
         /* the time of the console goes by as the real one does */
@@ -515,6 +558,7 @@ psx_main(void *unused)
         if (now - second >= 1000000) {
             speed  = (int) (frames * 100000000.0 / fps / (double) (now - second) + 0.5);
             shown  = (int) ((pictures - pics) * 1000000ull / (now - second));
+            if (shown < (int) low_fps) low_fps = shown;
             relieve(speed);
             second = now;
             frames = 0;

@@ -55,6 +55,7 @@ void psx_main(void *unused);                        /* core 1, does not return *
 int  psx_speed(void);                               /* percent of real time, -1: no game runs */
 int  psx_fps(void);                                 /* pictures the game has made in the last second */
 const char *psx_corners(void);                      /* for the log */
+const char *psx_pauses(void);                       /* for the log: the game itself stood still */
 unsigned psx_longest(void);                         /* the longest time for one picture since it was asked last, us */
 int  FilesLoading(void);                            /* the kernel: a game is being read into memory, 1 + the MB so far; 0: no */
 int  psx_rate(void);                                /* of the console, in thousandths of Hz, 0: no game */

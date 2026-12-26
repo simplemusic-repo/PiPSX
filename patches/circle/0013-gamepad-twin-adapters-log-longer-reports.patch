@@ -116,7 +116,7 @@ index f423357f..728ba256 100644
  void CUSBGamePadDevice::ReportHandler (const u8 *pReport, unsigned nReportSize)
  {
 +	// PiPSX: the first changes of each pad go to the log, to see its buttons
-+	if (pReport != 0 && m_nRawLogged < 300 && nReportSize > 0)
++	if (pReport != 0 && m_nRawLogged < 40 && nReportSize > 0)
 +	{
 +		unsigned n = nReportSize < sizeof m_RawLast[0] ? nReportSize : sizeof m_RawLast[0];
 +		unsigned k = pReport[0] & 3;

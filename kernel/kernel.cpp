@@ -366,15 +366,18 @@ void CKernel::MainLoop (void)
 				m_Display.SetCorner (Speed);
 			}
 			if (++nSeconds % 2 == 0) net_files_idle ();
+			static bool s_bWasMenu;
+			unsigned nMissed = 0, nBehind = 0;
+			if (bMenu || nSeconds % 10 == 0 || s_bWasMenu) nBehind = m_Display.Behind (&nMissed);
+			s_bWasMenu = bMenu;
 			if (bMenu) nLongest = 0;
 			if (nSpeed >= 0 && !bMenu && nSeconds % 10 == 0)
 			{
-				m_Logger.Write (From, LogNotice, "speed %d %%, %d fps, cores %d %d %d %%, drawing max %u us, %u MHz, %u C%s, longest: console %u ms, screen %u ms", nSpeed, psx_fps (),
-						px_busy (1), px_busy (2), px_busy (3), m_Display.m_nMaxUs,
-						m_CPUThrottle.GetClockRate () / 1000000, m_CPUThrottle.GetTemperature (), psx_corners (), psx_longest () / 1000, nLongest / 1000);
+				m_Logger.Write (From, LogNotice, "speed %d %%, %d fps, cores %d %d %d %%, %u MHz, %u C%s, longest: console %u ms, core 0 %u ms; pictures %u ms late at most, %u missed; %s", nSpeed, psx_fps (),
+						px_busy (1), px_busy (2), px_busy (3),
+						m_CPUThrottle.GetClockRate () / 1000000, m_CPUThrottle.GetTemperature (), psx_corners (), psx_longest () / 1000, nLongest / 1000, nBehind / 1000, nMissed, psx_pauses ());
 				if (FilesLoading ()) m_Logger.Write (From, LogNotice, "%d MB of the game are in memory", FilesLoading () - 1);
 				nLongest = 0;
-				m_Display.m_nMaxUs = 0;
 			}
 		}
 	}
