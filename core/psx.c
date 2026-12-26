@@ -261,11 +261,13 @@ psx_corners(void)
 static void
 relieve(int percent)
 {
-    static int bad;
-    int busy = px_busy(2);
-    bad = fine_on && options.res - lowered > 0 && ((percent < 96 && busy > 60) || busy > 96) ? bad + 1 : 0;
-    if (bad < 3 || FilesLoading()) return;             /* that is over soon */
-    bad = 0;
+    static int slow, full;
+    int busy = px_busy(2), on = fine_on && options.res - lowered > 0;
+    slow = on && percent < 96 && busy > 60 ? slow + 1 : 0;
+    full = on && busy > 96 ? full + 1 : 0;              /* still in time: that may last a little */
+    if ((slow < 3 && full < 10) || FilesLoading()) return;      /* that is over soon */
+    px_log("speed %d %%, cores %d %d %d %%, for %d and %d s", percent, px_busy(1), busy, px_busy(3), slow, full);
+    slow = full = 0;
     lowered++;
     px_log("the picture is too much work: now %d times the resolution", options.res + 1 - lowered);
     improve();

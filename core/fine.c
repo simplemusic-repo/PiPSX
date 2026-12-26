@@ -432,6 +432,7 @@ typedef struct {
     uint32_t  seen;                     /* anything[] at the last look */
     uint32_t  batch, used;
     uint64_t  have[4];                  /* 16 x 16 pieces of 16 x 16 points */
+    uint64_t  holes[4];                 /* those with points that are not drawn */
     uint32_t *pixels;
 } page_t;
 static page_t   pages[PAGES];
@@ -571,13 +572,20 @@ need(page_t *p, int u0, int v0, int u1, int v1)
     for (int y = v0 >> 4; y <= v1 >> 4; y++)
         for (int x = u0 >> 4; x <= u1 >> 4; x++) {
             uint64_t *h = &p->have[y >> 2], m = 1ull << ((y & 3) * 16 + x);
-            if (!(*h & m)) { unpack(p, x, y); *h |= m; }
+            if (!(*h & m)) {
+                unpack(p, x, y);
+                *h |= m;
+                const uint32_t *d = p->pixels + y * 16 * 256 + x * 16;
+                uint32_t all = ~0u;
+                for (int j = 0; j < 16; j++, d += 256) for (int i = 0; i < 16; i++) all &= d[i];
+                if (all >> 31) p->holes[y >> 2] &= ~m; else p->holes[y >> 2] |= m;
+            }
         }
 }
 
 /* ---------------- what has to be drawn ---------------- */
 
-enum { TEXTURE = 1, RAW = 2, SHADED = 4, SMOOTH = 8, DEPTH = 16, HALF = 32, DITHER = 64, QUANT = 128, WINDOW = 256, BOX = 512, GROW = 1024 };
+enum { TEXTURE = 1, RAW = 2, SHADED = 4, SMOOTH = 8, DEPTH = 16, HALF = 32, DITHER = 64, QUANT = 128, WINDOW = 256, BOX = 512, GROW = 1024, SOLID = 2048 };
 typedef struct {
     int   flags, blend, y0, y1, cx0, cx1;               /* lines y0 .. y1 - 1, columns cx0 .. cx1 - 1 at most */
     uint32_t set, check;                                /* mask bit */
@@ -672,17 +680,39 @@ fetch(const prim_t *p, uint32_t *restrict out, int n, int u, int v, int du, int 
         const uint8x16_t sixteen = vdupq_n_u8(16);
         int32x4_t U = vmlaq_n_s32(vdupq_n_s32(u), c0, du), V = vmlaq_n_s32(vdupq_n_s32(v), c0, dv);
         const int32x4_t dU = vdupq_n_s32(du * 4), dV = vdupq_n_s32(dv * 4);
-        uint32x4_t seen = vdupq_n_u32(0);
-        for (; i + 4 <= n; i += 4, U = vaddq_s32(U, dU), V = vaddq_s32(V, dV)) {
+        uint32x4_t seen = vdupq_n_u32(0), t[4] = { seen, seen, seen, seen };
+        int      ca = 1 << 20, cb = 0, uu = u, vv = v;  /* between which points of the texture; their colours are in t */
+        uint32_t solid = 0;
+        for (; i + 4 <= n; i += 4, U = vaddq_s32(U, dU), V = vaddq_s32(V, dV), uu += du * 4, vv += dv * 4) {
+            /* the texture is much enlarged: all four lie between the same points */
+            if ((((uu ^ (uu + du * 3)) | (vv ^ (vv + dv * 3))) >> 16) == 0) {
+                if (ca != uu >> 16 || cb != vv >> 16) {
+                    ca = uu >> 16; cb = vv >> 16;
+                    int a = imin(imax(ca, umin), umax), a1 = imin(imax(ca + 1, umin), umax);
+                    const uint32_t *l0 = tex + (imin(imax(cb, vmin), vmax) << 8), *l1 = tex + (imin(imax(cb + 1, vmin), vmax) << 8);
+                    solid = (l0[a] & l0[a1] & l1[a] & l1[a1]) >> 31;
+                    t[0] = vld1q_dup_u32(l0 + a); t[1] = vld1q_dup_u32(l0 + a1); t[2] = vld1q_dup_u32(l1 + a); t[3] = vld1q_dup_u32(l1 + a1);
+                }
+                goto mix;
+            }
+            ca = 1 << 20;
+            {
             int32x4_t a = vshrq_n_s32(U, 16), b = vshrq_n_s32(V, 16), a1 = vaddq_s32(a, one), b1 = vaddq_s32(b, one);
             a = vminq_s32(vmaxq_s32(a, u0), u1); a1 = vminq_s32(vmaxq_s32(a1, u0), u1);
             b = vshlq_n_s32(vminq_s32(vmaxq_s32(b, v0), v1), 8); b1 = vshlq_n_s32(vminq_s32(vmaxq_s32(b1, v0), v1), 8);
-            uint32x4_t t[4];
             int32x4_t at[4] = { vorrq_s32(b, a), vorrq_s32(b, a1), vorrq_s32(b1, a), vorrq_s32(b1, a1) };
 #define FOUR(k) { uint64_t l = vgetq_lane_u64(vreinterpretq_u64_s32(at[k]), 0), h = vgetq_lane_u64(vreinterpretq_u64_s32(at[k]), 1); \
                   t[k] = vld1q_dup_u32(tex + (uint32_t) l); t[k] = vld1q_lane_u32(tex + (l >> 32), t[k], 1); \
                   t[k] = vld1q_lane_u32(tex + (uint32_t) h, t[k], 2); t[k] = vld1q_lane_u32(tex + (h >> 32), t[k], 3); }
             FOUR(0) FOUR(1) FOUR(2) FOUR(3)
+            solid = vminvq_u32(vandq_u32(vandq_u32(t[0], t[1]), vandq_u32(t[2], t[3]))) >> 31;
+            }
+        mix:
+            if (unlikely_(!solid)) {                    /* something is not to be drawn: see above */
+                any |= fetch_slow(p, out + i, 4, uu, vv, du, dv);
+                continue;
+            }
+            {
             uint32x4_t fu = vandq_u32(vshrq_n_u32(vreinterpretq_u32_s32(U), 12), fifteen), fv = vandq_u32(vshrq_n_u32(vreinterpretq_u32_s32(V), 12), fifteen);
             uint8x16_t fu8 = vreinterpretq_u8_u32(vmulq_n_u32(fu, 0x01010101)), fv8 = vreinterpretq_u8_u32(vmulq_n_u32(fv, 0x01010101)), gu8 = vsubq_u8(sixteen, fu8), gv8 = vsubq_u8(sixteen, fv8);
             uint8x16_t t0 = vreinterpretq_u8_u32(t[0]), t1 = vreinterpretq_u8_u32(t[1]), t2 = vreinterpretq_u8_u32(t[2]), t3 = vreinterpretq_u8_u32(t[3]);
@@ -690,17 +720,12 @@ fetch(const prim_t *p, uint32_t *restrict out, int n, int u, int v, int du, int 
             uint16x8_t bot_l = vmlal_u8(vmull_u8(vget_low_u8(t2), vget_low_u8(gu8)), vget_low_u8(t3), vget_low_u8(fu8)), bot_h = vmlal_u8(vmull_u8(vget_high_u8(t2), vget_high_u8(gu8)), vget_high_u8(t3), vget_high_u8(fu8));
             uint16x8_t l = vmlaq_u16(vmulq_u16(top_l, vmovl_u8(vget_low_u8(gv8))), bot_l, vmovl_u8(vget_low_u8(fv8))), h = vmlaq_u16(vmulq_u16(top_h, vmovl_u8(vget_high_u8(gv8))), bot_h, vmovl_u8(vget_high_u8(fv8)));
             uint32x4_t r = vreinterpretq_u32_u8(vcombine_u8(vshrn_n_u16(l, 8), vshrn_n_u16(h, 8)));
-            uint32x4_t all = vandq_u32(vandq_u32(t[0], t[1]), vandq_u32(t[2], t[3]));
-            if (unlikely_(vminvq_u32(all) >> 31 == 0)) {        /* something is not to be drawn: see below */
-                int uu = vgetq_lane_s32(U, 0), vv = vgetq_lane_s32(V, 0);
-                any |= fetch_slow(p, out + i, 4, uu, vv, du, dv);
-                continue;
-            }
             uint32x4_t right = vcgeq_u32(fu, vdupq_n_u32(8)), below = vcgeq_u32(fv, vdupq_n_u32(8));
             uint32x4_t near = vbslq_u32(below, vbslq_u32(right, t[3], t[2]), vbslq_u32(right, t[1], t[0]));
             r = vbslq_u32(vdupq_n_u32(0xFFFFFF), r, near);
             seen = vorrq_u32(seen, r);
             vst1q_u32(out + i, r);
+            }
         }
         any |= vmaxvq_u32(seen);
         u += du * i;
@@ -711,11 +736,14 @@ fetch(const prim_t *p, uint32_t *restrict out, int n, int u, int v, int du, int 
 }
 
 static void
-span(const prim_t *p, int y, int x0, int x1)
+span(const prim_t *p, int y, int x0, int x1, int left, int right)   /* x0 .. x1 of left .. right */
 {
     uint32_t *d = shadow + (size_t) y * VW * S + x0;
     float fy = y - p->oy;
     const int fl = p->flags;
+    const float u0 = p->u + p->uy * fy, v0 = p->v + p->vy * fy, q0 = p->q + p->qy * fy;
+    int   known = -1;                                   /* the last place that was worked out */
+    float ka = 0, kb = 0, kq = 0;
     for (int x = x0; x < x1; ) {
         int n = imin(x1 - x, CHUNK);
         uint32_t c[CHUNK + 8] __attribute__((aligned(16)));
@@ -723,22 +751,38 @@ span(const prim_t *p, int y, int x0, int x1)
 
         if (fl & TEXTURE) {
             uint32_t any = 0;
-            float u = p->u + p->ux * fx + p->uy * fy, v = p->v + p->vx * fx + p->vy * fy;
-            if (fl & DEPTH) {                           /* right every 16 points, straight between them; closer where it bends */
-                float q = p->q + p->qx * fx + p->qy * fy, iq = 65536.f / fmaxf(q, 1e-4f), a = u * iq, b = v * iq;
-                for (int i = 0, m; i < n; i += m) {
-                    m = imin(16, n - i);
-                    float q1 = fmaxf(q + p->qx * m, 1e-4f), i1 = 65536.f / q1;
+            if (fl & DEPTH) {
+                /* Right every 16 points, straight between them; closer where it bends. The places
+                   are the same whatever part of the line is drawn: what stands in front of a
+                   surface must not move its texture. */
+                const float ox = p->ox, ux = p->ux, vx = p->vx, qx = p->qx;
+                for (int i = 0; i < n; ) {
+                    const int g = (x + i) & ~15;
+                    int from = imax(g, left), to = imin(g + 16, right);
+#define AT(X, U, V, Q) { float w = (X) - ox; Q = fmaxf(q0 + qx * w, 1e-4f); float r = 65536.f / Q; U = (u0 + ux * w) * r; V = (v0 + vx * w) * r; }
+                    float a, b, q, a1, b1, q1;
+                    if (from == known) { a = ka; b = kb; q = kq; } else AT(from, a, b, q)
+                    AT(to, a1, b1, q1)
+                    known = to; ka = a1; kb = b1; kq = q1;
                     /* how far beside it the middle would be, in 1/65536 */
-                    float bend = fmaxf(fabsf((u + p->ux * m) * i1 - a), fabsf((v + p->vx * m) * i1 - b)) * fabsf(p->qx) * m / fminf(fmaxf(q, 1e-4f), q1);
-                    if (bend > 65536.f) m = imin(bend > 262144.f ? 4 : 8, m);      /* a quarter of a point of the texture */
-                    u += p->ux * m; v += p->vx * m; q += p->qx * m;
-                    iq = 65536.f / fmaxf(q, 1e-4f);
-                    float a1 = u * iq, b1 = v * iq, k = 1.f / m;
-                    any |= fetch(p, c + i, m, (int) a, (int) b, (int) ((a1 - a) * k), (int) ((b1 - b) * k));
-                    a = a1; b = b1;
+                    float bend = fmaxf(fabsf(a1 - a), fabsf(b1 - b)) * fabsf(qx) * (to - from) / fminf(q, q1);
+                    int step = bend > 262144.f ? 4 : bend > 65536.f ? 8 : 16;         /* a quarter of a point of the texture */
+                    const int end = imin(to, x + n);
+                    while (x + i < end) {
+                        if (step < 16) {
+                            const int s = (x + i) & ~(step - 1), f = imax(s, left), t = imin(s + step, right);
+                            if (f != from) { if (f == to) { a = a1; b = b1; } else AT(f, a, b, q) }
+                            AT(t, a1, b1, q1)
+                            from = f; to = t;
+                        }
+                        const float k = 1.f / (to - from);
+                        const int m = imin(to, x + n) - (x + i), du = (int) ((a1 - a) * k), dv = (int) ((b1 - b) * k), off = x + i - from;
+                        any |= fetch(p, c + i, m, (int) a + du * off, (int) b + dv * off, du, dv);
+                        i += m;
+                    }
+#undef AT
                 }
-            } else any = fetch(p, c, n, (int) floorf(u * 65536.f + 32.f), (int) floorf(v * 65536.f + 32.f), (int) lrintf(p->ux * 65536.f), (int) lrintf(p->vx * 65536.f));
+            } else any = fetch(p, c, n, (int) floorf((u0 + p->ux * fx) * 65536.f + 32.f), (int) floorf((v0 + p->vx * fx) * 65536.f + 32.f), (int) lrintf(p->ux * 65536.f), (int) lrintf(p->vx * 65536.f));
             if (!any) { x += n; d += n; continue; }
         }
 
@@ -862,26 +906,79 @@ across(const prim_t *p, float y, float *lo, float *hi)
     if (b > *hi) *hi = b;
 }
 
-static void
-draw(const prim_t *p, int from, int to)
+/* what it has in this line */
+static inline int
+extent(const prim_t *p, int y, int *from, int *to)
 {
-    from = imax(from, p->y0);
-    to = imin(to, p->y1);
+    int x0 = p->cx0, x1 = p->cx1;
+    if (!(p->flags & BOX)) {
+        float lo = 1e9f, hi = -1e9f;
+        if (p->flags & GROW) {
+            float u = fmaxf(y - EDGE, p->ya), d = fminf(y + EDGE, p->yc);
+            across(p, u, &lo, &hi);
+            across(p, d, &lo, &hi);
+            if (u < p->yb && d > p->yb) across(p, p->yb, &lo, &hi);
+            lo -= EDGE; hi += EDGE;
+        } else across(p, y, &lo, &hi);
+        if (lo > x0) x0 = (int) ceilf(lo);
+        if (hi < x1) x1 = (int) ceilf(hi);
+    }
+    *from = x0; *to = x1;
+    return x0 < x1;
+}
+
+/* is every point of this part of the page drawn? */
+static int
+full(const page_t *p, int u0, int v0, int u1, int v1)
+{
+    for (int y = v0 >> 4; y <= v1 >> 4; y++)
+        for (int x = u0 >> 4; x <= u1 >> 4; x++) if (p->holes[y >> 2] >> ((y & 3) * 16 + x) & 1) return 0;
+    return 1;
+}
+
+/* Games draw from the back to the front, and much of it is covered again. So for each line
+   first from the front to the back: what of each one stays to be seen? Only that is drawn
+   then, from the back to the front as before; the result is the same, point for point. */
+#define COVERS 8
+typedef struct { unsigned short prim, x0, x1, left, right; } piece_t;
+
+static void
+strip(int from, int to)
+{
+    unsigned short in[PRIMS];
+    piece_t  list[PRIMS * (COVERS + 1)];
+    int      n = 0;
+    for (int i = nprims - 1; i >= 0; i--) if (prims[i].y0 < to && prims[i].y1 > from) in[n++] = (unsigned short) i;
     for (int y = from; y < to; y++) {
-        int x0 = p->cx0, x1 = p->cx1;
-        if (!(p->flags & BOX)) {
-            float lo = 1e9f, hi = -1e9f;
-            if (p->flags & GROW) {
-                float u = fmaxf(y - EDGE, p->ya), d = fminf(y + EDGE, p->yc);
-                across(p, u, &lo, &hi);
-                across(p, d, &lo, &hi);
-                if (u < p->yb && d > p->yb) across(p, p->yb, &lo, &hi);
-                lo -= EDGE; hi += EDGE;
-            } else across(p, y, &lo, &hi);
-            if (lo > x0) x0 = (int) ceilf(lo);
-            if (hi < x1) x1 = (int) ceilf(hi);
+        struct { int a, b; } cover[COVERS + 1];          /* in order, never touching */
+        int covers = 0, pieces = 0;
+        for (int k = 0; k < n; k++) {
+            const prim_t *p = &prims[in[k]];
+            int x0, x1;
+            if (y < p->y0 || y >= p->y1 || !extent(p, y, &x0, &x1)) continue;
+            int at = x0, first = covers, last = -1;      /* those it touches */
+            for (int c = 0; c < covers; c++) {
+                if (cover[c].b < x0) continue;
+                if (cover[c].a > x1) break;
+                if (first == covers) first = c;
+                last = c;
+                if (cover[c].a > at) list[pieces++] = (piece_t) { in[k], (unsigned short) at, (unsigned short) imin(cover[c].a, x1), (unsigned short) x0, (unsigned short) x1 };
+                at = imax(at, cover[c].b);
+            }
+            if (at < x1) list[pieces++] = (piece_t) { in[k], (unsigned short) at, (unsigned short) x1, (unsigned short) x0, (unsigned short) x1 };
+            if (!(p->flags & SOLID)) continue;
+            if (last >= 0) {                            /* they become one */
+                cover[first].a = imin(cover[first].a, x0);
+                cover[first].b = imax(cover[last].b, x1);
+                for (int c = last + 1; c < covers; c++) cover[c - last + first] = cover[c];
+                covers -= last - first;
+            } else if (covers < COVERS) {
+                int c = covers++;
+                for (; c > 0 && cover[c - 1].a > x1; c--) cover[c] = cover[c - 1];
+                cover[c].a = x0; cover[c].b = x1;
+            }
         }
-        if (x0 < x1) span(p, y, x0, x1);
+        while (pieces--) span(&prims[list[pieces].prim], y, list[pieces].x0, list[pieces].x1, list[pieces].left, list[pieces].right);
     }
 }
 
@@ -900,7 +997,7 @@ one_strip(void)
     t = __atomic_fetch_add(&ticket, 1, __ATOMIC_ACQ_REL);
     uint32_t s = (uint32_t) t;
     if (s >= t >> 32) return 0;
-    for (int i = 0; i < nprims; i++) draw(&prims[i], s * STRIP, (s + 1) * STRIP);
+    strip(s * STRIP, (s + 1) * STRIP);
     if (__atomic_sub_fetch(&strips_left, 1, __ATOMIC_ACQ_REL) == 0) fine_wake();
     return 1;
 }
@@ -929,7 +1026,7 @@ run_batch(void)
             while (one_strip()) ;
             while (__atomic_load_n(&strips_left, __ATOMIC_ACQUIRE)) fine_wait();
             fine_go();
-        } else for (int i = 0; i < nprims; i++) draw(&prims[i], 0, 1 << 30);
+        } else strip(from, to);
     }
     nprims = 0;
     work = 0;
@@ -971,6 +1068,7 @@ common(prim_t *p, int cmd)
     p->set   = ex[6] & 1 ? 0x80000000u : 0;
     p->check = ex[6] & 2 ? 0x80000000u : 0;
     if (cmd & 2) p->flags |= HALF;
+    if (p->flags & HALF || p->check) p->flags &= ~SOLID;
     if (!cfg.colors) p->flags |= QUANT | (cfg.dither && (ex[1] & 0x200) && !(p->flags & BOX) && (p->flags & (SHADED | TEXTURE)) && !((p->flags & RAW)) ? DITHER : 0);
 }
 
@@ -1256,7 +1354,8 @@ polygon(const uint32_t *list, int cmd, int pos)
         page_t *pg = page_of(ex[1], list[at[0] + 1] >> 16);
         if (base.flags & WINDOW) need(pg, 0, 0, 255, 255); else need(pg, u0, v0, u1, v1);
         base.tex = pg->pixels;
-    }
+        if (!(base.flags & WINDOW) && full(pg, u0, v0, u1, v1)) base.flags |= SOLID;
+    } else base.flags |= SOLID;
     common(&base, cmd);
     if (cfg.steady && (known >= 2 || cut) && !(base.flags & HALF)) base.flags |= GROW;
     const int skew = tex && n == 4 && all == 4 && cfg.steady == 2;
@@ -1299,12 +1398,12 @@ box(int x, int y, int w, int h, int cmd, const uint32_t *list, uint32_t uv, int 
         if (p->flags & WINDOW || u + w > 256 || v + h > 256) {
             need(pg, 0, 0, 255, 255);
             if (p->flags & SMOOTH && !(p->flags & WINDOW)) p->flags &= ~SMOOTH;
-        } else { need(pg, u, v, u + w - 1, v + h - 1); p->umin = u; p->umax = u + w - 1; p->vmin = v; p->vmax = v + h - 1; }
+        } else { need(pg, u, v, u + w - 1, v + h - 1); p->umin = u; p->umax = u + w - 1; p->vmin = v; p->vmax = v + h - 1; if (full(pg, u, v, u + w - 1, v + h - 1)) p->flags |= SOLID; }
         p->tex = pg->pixels;
         p->u = u; p->v = v;
         p->ux = p->vy = 1.f / S;
         if (p->flags & SMOOTH) { p->u += 0.5f / S; p->v += 0.5f / S; }
-    }
+    } else p->flags |= SOLID;
     common(p, cmd);
     p->ox = x * S; p->oy = y * S;
     p->cx0 = x0 * S; p->cx1 = x1 * S; p->y0 = y0 * S; p->y1 = y1 * S;
