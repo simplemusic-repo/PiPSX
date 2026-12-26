@@ -24,7 +24,7 @@ extern "C" void net_files_idle (void);
 
 static const char From[] = "kernel";
 CKernel *CKernel::s_pThis = nullptr;
-void FilesSync (void);
+#include "files.h"
 void PadsUpdate (CDeviceNameService &rNames);
 void GpioJoyUpdate (void);
 
@@ -108,6 +108,8 @@ extern "C" void px_message (int nFatal, const char *pTitle, const char *pText)
 	DataSyncBarrier ();
 	s_bMessage = true;
 }
+
+void FilesFlushLog (void) { CKernel::Get ()->FlushLog (); }
 
 extern "C" void *px_malloc (size_t n)
 {
@@ -217,7 +219,7 @@ void CKernel::Info (char *pText, unsigned nSize)
 {
 	CString Text;
 	Text.Format ("%s, %u MHz, %u C", CMachineInfo::Get ()->GetMachineName (),
-		     m_CPUThrottle.GetClockRate () / 1000000, m_CPUThrottle.GetTemperature (), psx_corners ());
+		     m_CPUThrottle.GetClockRate () / 1000000, m_CPUThrottle.GetTemperature ());
 	const char *p = Text;
 	if (strncmp (p, "Raspberry ", 10) == 0) p += 10;
 	strncpy (pText, p, nSize - 1);
@@ -303,6 +305,7 @@ void CKernel::MainLoop (void)
 	options_load ();			// sys/pipsx.ini
 	if (strcmp (m_Options.GetSoundDevice (), "none") != 0) m_Audio.Init (&m_Interrupt);
 	px_thread (psx_main, nullptr, PSX_CORE, "psx");
+	px_thread (FilesThread, nullptr, 3, "files");
 	if (!CMultiCoreSupport::Initialize ())
 	{
 		Message ("Error / Fehler", "The processor cores do not start.\nDie Prozessorkerne starten nicht.");
@@ -314,8 +317,12 @@ void CKernel::MainLoop (void)
 	bool bWLAN = strcmp (m_Options.GetAppOptionString ("wlan", "on"), "off") != 0;
 	bool bFollow = strcmp (m_Options.GetAppOptionString ("follow", "on"), "off") != 0;
 	bool bMenu = false;
+	unsigned nTurn = m_Timer.GetClockTicks (), nLongest = 0;
 	for (;;)
 	{
+		unsigned nNow = m_Timer.GetClockTicks ();
+		if (nNow - nTurn > nLongest) nLongest = nNow - nTurn;
+		nTurn = nNow;
 		UpdateInput ();
 		if (bBluetooth) bt_service (options.bluetooth);
 		menu_pads ();
@@ -358,12 +365,17 @@ void CKernel::MainLoop (void)
 				if (ShotMessage ()[0]) Speed = ShotMessage ();
 				m_Display.SetCorner (Speed);
 			}
-			if (++nSeconds % 2 == 0) { FilesSync (); net_files_idle (); }
+			if (++nSeconds % 2 == 0) net_files_idle ();
+			if (bMenu) nLongest = 0;
 			if (nSpeed >= 0 && !bMenu && nSeconds % 10 == 0)
-				m_Logger.Write (From, LogNotice, "speed %d %%, %d fps, cores %d %d %d %%, drawing max %u us, %u MHz, %u C%s", nSpeed, psx_fps (),
+			{
+				m_Logger.Write (From, LogNotice, "speed %d %%, %d fps, cores %d %d %d %%, drawing max %u us, %u MHz, %u C%s, longest: console %u ms, screen %u ms", nSpeed, psx_fps (),
 						px_busy (1), px_busy (2), px_busy (3), m_Display.m_nMaxUs,
-						m_CPUThrottle.GetClockRate () / 1000000, m_CPUThrottle.GetTemperature (), psx_corners ());
-			m_LogBuffer.Flush ();
+						m_CPUThrottle.GetClockRate () / 1000000, m_CPUThrottle.GetTemperature (), psx_corners (), psx_longest () / 1000, nLongest / 1000);
+				if (FilesLoading ()) m_Logger.Write (From, LogNotice, "%d MB of the game are in memory", FilesLoading () - 1);
+				nLongest = 0;
+				m_Display.m_nMaxUs = 0;
+			}
 		}
 	}
 }

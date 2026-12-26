@@ -34,6 +34,7 @@ public:
 	void ShowLog (const char *pTitle);
 	static void Panic (void);
 	void Info (char *pText, unsigned nSize);
+	void FlushLog (void) { m_LogBuffer.Flush (); }
 	CAudio &Audio (void) { return m_Audio; }
 	CDisplayPC &Display (void) { return m_Display; }
 	CLogBuffer &LogBuffer (void) { return m_LogBuffer; }

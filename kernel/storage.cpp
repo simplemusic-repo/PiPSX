@@ -2,6 +2,7 @@
 // storage.cpp
 //
 #include "storage.h"
+#include "files.h"
 #include <circle/logger.h>
 #include <circle/string.h>
 #include <circle/util.h>
@@ -204,6 +205,7 @@ bool StorageHDMI (const char *pText)
 
 void StorageClose (void)
 {
+	FilesLock ();			// for good: nothing is written any more
 	f_mount (0, "SD2:", 0);
 	f_mount (0, "SD:", 0);
 }
@@ -211,7 +213,8 @@ void StorageClose (void)
 int StorageLoad (const char *pPath, void *pBuffer, unsigned nMax)
 {
 	static FIL File;
-	if (f_open (&File, pPath, FA_READ) != FR_OK) return -1;
+	FilesLock ();
+	if (f_open (&File, pPath, FA_READ) != FR_OK) { FilesUnlock (); return -1; }
 	int nResult = -1;
 	UINT nRead;
 	if (f_size (&File) <= nMax && f_read (&File, pBuffer, (UINT) f_size (&File), &nRead) == FR_OK)
@@ -219,14 +222,18 @@ int StorageLoad (const char *pPath, void *pBuffer, unsigned nMax)
 		nResult = (int) nRead;
 	}
 	f_close (&File);
+	FilesUnlock ();
 	return nResult;
 }
 
 bool StorageSave (const char *pPath, const void *pBuffer, unsigned nSize)
 {
 	static FIL File;
-	if (f_open (&File, pPath, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return false;
+	FilesLock ();
+	if (f_open (&File, pPath, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) { FilesUnlock (); return false; }
 	UINT nWritten = 0;
 	bool bOK = f_write (&File, pBuffer, nSize, &nWritten) == FR_OK && nWritten == nSize;
-	return f_close (&File) == FR_OK && bOK;
+	bOK = f_close (&File) == FR_OK && bOK;
+	FilesUnlock ();
+	return bOK;
 }

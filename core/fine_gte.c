@@ -2,6 +2,7 @@
  * fine_gte.c -- the corners as the GTE has them before it rounds, for fine.c.
  * new_dynarec/assem_arm64.c calls these for RTPS and RTPT. GPL 3.
  */
+#include <math.h>
 #include "libpcsxcore/r3000a.h"
 #include "libpcsxcore/gte.h"
 #include "libpcsxcore/gte_arm64.h"
@@ -27,13 +28,16 @@ exact(const psxCP2Regs *regs, u32 code)
         const PAIR *out = &regs->CP2D.p[n == 3 ? 12 + i : 14];
         int   sx = out->sw.l, sy = out->sw.h;
         float c = (float) ((s64) tr[2] * 4096 + (s64) m[6] * x + (s64) m[7] * y + (s64) m[8] * z) * (1 / 4096.f);
-        if (c < 1 || c * 2 <= h || sx <= -1024 || sx >= 1023 || sy <= -1024 || sy >= 1023) continue;
+        if (c < 1) continue;                            /* behind the eye */
+        /* Very near, or far outside of the screen: the console cuts it off, and textures
+           are bent. The true place is used, as far as there can be calculated with it. */
+        int   cut = c * 2 <= h || sx <= -1024 || sx >= 1023 || sy <= -1024 || sy >= 1023;
         float a = (float) ((s64) tr[0] * 4096 + (s64) m[0] * x + (s64) m[1] * y + (s64) m[2] * z) * (1 / 4096.f);
         float b = (float) ((s64) tr[1] * 4096 + (s64) m[3] * x + (s64) m[4] * y + (s64) m[5] * z) * (1 / 4096.f);
         float k = h / c, fx = ox + a * k, fy = oy + b * k;
-        if (fx < sx - 1.f || fx > sx + 2.f || fy < sy - 1.f || fy > sy + 2.f) continue;         /* it was cut off somewhere */
+        if (cut ? fabsf(fx) > 16000 || fabsf(fy) > 16000 : fx < sx - 1.f || fx > sx + 2.f || fy < sy - 1.f || fy > sy + 2.f) continue;         /* it was cut off somewhere */
         last[t].xy = (s32) regs->CP2D.r[n == 3 ? 12 + i : 14]; last[t].x = fx; last[t].y = fy; last[t].z = c;
-        fine_vertex(sx, sy, fx, fy, c);
+        if (!cut) fine_vertex(sx, sy, fx, fy, c);
     }
 }
 

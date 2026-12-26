@@ -168,6 +168,14 @@ together(const corner_t *best[4], int n)
 }
 
 static int followed;            /* does it work with this game that they are followed through the memory? */
+struct fine_odd fine_odd;
+static void
+odd(const uint32_t *list, const unsigned char *at, int n, unsigned pos)
+{
+    fine_odd.cmd = list[0] >> 24;
+    fine_odd.n = n;
+    for (int i = 0; i < n; i++) { fine_odd.xy[i] = list[at[i]]; fine_odd.z[i] = exact[(pos + at[i]) & (QUEUE - 1)].z; }
+}
 unsigned   fine_count[4];       /* polygons for the log: all corners followed, some, found by their place, nothing known */
 static void
 note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
@@ -203,6 +211,7 @@ note_polygon(unsigned pos, const uint32_t *list, const unsigned char *at, int n)
                 for (int j = 0; j < WAYS && q[j].when > oldest; j++)
                     if (q[j].xy == key && (e->z == 0 || fabsf(q[j].z - z) < fabsf(e->z - z))) { e->x = q[j].x; e->y = q[j].y; e->z = q[j].z; }
             }
+            for (int i = 0; i < n; i++) if (exact[(pos + at[i]) & (QUEUE - 1)].z == 0) { odd(list, at, n, pos); break; }
             return;
         }
     }
@@ -955,6 +964,19 @@ polygon(const uint32_t *list, int cmd, int pos)
             int tu = list[at[i] + 1] & 255, tv = list[at[i] + 1] >> 8 & 255;
             v[i].u = tu; v[i].v = tv;
             u0 = imin(u0, tu); u1 = imax(u1, tu); v0 = imin(v0, tv); v1 = imax(v1, tv);
+        }
+    }
+    /* one corner of a flat surface is missing: the others say how deep it lies there */
+    if (tex && cfg.steady == 2 && n == 4 && known == 3) {
+        int m = 0;
+        while (z[m] > 0) m++;
+        const int a = (m + 1) & 3, b = (m + 2) & 3, c = (m + 3) & 3;
+        float bx = v[b].x - v[a].x, by = v[b].y - v[a].y, cx = v[c].x - v[a].x, cy = v[c].y - v[a].y;
+        float px_ = v[m].x - v[a].x, py_ = v[m].y - v[a].y, det = bx * cy - by * cx;
+        if (fabsf(det) > 4.f) {
+            float s = (px_ * cy - py_ * cx) / det, t = (bx * py_ - by * px_) / det;
+            float q = 1 / z[a] + s * (1 / z[b] - 1 / z[a]) + t * (1 / z[c] - 1 / z[a]), most = 1 / zmin;
+            if (q > most * 0.02f && q < most * 8.f) { z[m] = 1 / q; zmin = fminf(zmin, z[m]); known = 4; }
         }
     }
     /* as the console: too large is not drawn (its own numbers count) */

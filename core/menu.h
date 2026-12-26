@@ -37,6 +37,7 @@ typedef struct {
     int reverb;
     int bootlogo;               /* start through the BIOS with its picture */
     int hle;                    /* always the built-in BIOS */
+    int slowcd;                 /* 1: the laser takes as long as on the console */
     int sharedcard;             /* slot 1: one card for all games instead of one for each */
     int padtype[2];             /* PADTYPE_ */
     int swap;                   /* the first controller is player 2 */

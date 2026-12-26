@@ -30,6 +30,7 @@ int  fine_known(uint32_t at, int reg, uint32_t *v, float *x, float *y, float *z)
 void fine_take(uint32_t reg, int sx, int sy, float x, float y, float z);        /* from the GTE to a register */
 void fine_frame(void);                                          /* another 1/50 or 1/60 s */
 void fine_note(unsigned pos, const uint32_t *list, int words);  /* these commands go to the queue, there */
+extern struct fine_odd { int cmd, n; uint32_t xy[4]; float z[4]; } fine_odd;     /* the last one where only some were known */
 extern unsigned fine_count[4];                                  /* how the corners of the polygons were found */
 extern const char *fine_ram;                                    /* the 2 MB of the console */
 uint16_t *fine_idle(void);                                      /* gpu.c: waits for the GPU; the video memory */

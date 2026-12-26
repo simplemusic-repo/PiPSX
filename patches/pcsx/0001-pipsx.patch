@@ -41,6 +41,49 @@ index 72e6ede..9be3b4e 100644
  # Emscripten
  else ifeq ($(platform), emscripten)
     TARGET  := $(TARGET_NAME)_libretro_$(platform).bc
+diff --git a/libpcsxcore/cdrom-async.c b/libpcsxcore/cdrom-async.c
+index 264c739..a344aae 100644
+--- a/libpcsxcore/cdrom-async.c
++++ b/libpcsxcore/cdrom-async.c
+@@ -43,6 +43,7 @@ static int  rcdrom_isMediaInserted(void *stream) { return 0; }
+ 
+ #endif
+ 
++#include <time.h>
+ #include "../frontend/pcsxr-threads.h"
+ #ifdef HAVE_LIBRETRO
+ #include "retro_timers.h"
+@@ -170,6 +171,7 @@ static STRHEAD_RET_TYPE cdra_prefetch_thread(void *unused)
+ 
+       slock_unlock(acdrom.buf_lock);
+       lbacache_do(lba, cdda_bit);
++      nanosleep(&(struct timespec){ 0, 0 }, NULL); // PiPSX: sound and compiler share this core
+       slock_lock(acdrom.buf_lock);
+    }
+    slock_unlock(acdrom.buf_lock);
+diff --git a/libpcsxcore/cdrom.c b/libpcsxcore/cdrom.c
+index 5b95bdf..efd4252 100644
+--- a/libpcsxcore/cdrom.c
++++ b/libpcsxcore/cdrom.c
+@@ -522,6 +522,9 @@ static boolean canDoTurbo(void)
+ 		&& c - psxRegs.intCycle[PSXINT_MDECOUTDMA].sCycle > (u32)cdReadTime * 16;
+ }
+ 
++// PiPSX: some games stand still until a piece of music has been found on the disc
++int cdr_quick;
++
+ static int cdrSeekTime(unsigned char *target)
+ {
+ 	int diff = abs((int)msf2sec(cdr.SetSectorPlay) - (int)msf2sec(target));
+@@ -541,6 +544,8 @@ static int cdrSeekTime(unsigned char *target)
+ 	if (cdr.DriveState == DRIVESTATE_PAUSED || cyclesSinceRS < cdReadTime *3/2)
+ 		seekTime += cdReadTime;
+ 
++	if (cdr_quick)
++		seekTime = MIN_VALUE(seekTime, cdReadTime * 3);
+ 	//seekTime = MIN_VALUE(seekTime, PSXCLK * 2 / 3);
+ 	CDR_LOG("seek: %02d:%02d:%02d %.2f %.2f (%.2f) st %d di %d\n",
+ 		target[0], target[1], target[2], (float)seekTime / PSXCLK,
 diff --git a/libpcsxcore/new_dynarec/assem_arm64.c b/libpcsxcore/new_dynarec/assem_arm64.c
 index 97ca617..9912bb4 100644
 --- a/libpcsxcore/new_dynarec/assem_arm64.c

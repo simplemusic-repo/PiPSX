@@ -101,6 +101,7 @@ static double   fps = 60;
 static retro_audio_buffer_status_callback_t audio_status;
 static struct retro_disk_control_ext_callback disc;
 static int      has_disc;
+extern int      cdr_quick;                  /* cdrom.c: short ways for the laser */
 static void    *sound;
 
 static void
@@ -218,13 +219,20 @@ improve(void)
 const char *
 psx_corners(void)
 {
-    static char text[80];
+    static char text[240];
     static unsigned before[4];
     unsigned d[4], all = 0;
     for (int i = 0; i < 4; i++) { d[i] = fine_count[i] - before[i]; before[i] += d[i]; all += d[i]; }
     if (!all || !fine_on) return "";
     snprintf(text, sizeof text, ", corners %u: %u followed, %u partly, %u by place, %u unknown", all,
              (unsigned) (d[0] * 100ull / all), (unsigned) (d[1] * 100ull / all), (unsigned) (d[2] * 100ull / all), (unsigned) (d[3] * 100ull / all));
+    if (fine_odd.n) {                       /* an example, to find out why */
+        size_t l = strlen(text);
+        l += snprintf(text + l, sizeof text - l, ", such as %02x", fine_odd.cmd);
+        for (int i = 0; i < fine_odd.n; i++)
+            l += snprintf(text + l, sizeof text - l, " %d,%d:%d", (int) (fine_odd.xy[i] << 21) >> 21, (int) (fine_odd.xy[i] << 5) >> 21, (int) fine_odd.z[i]);
+        fine_odd.n = 0;
+    }
     return text;
 }
 
@@ -235,7 +243,7 @@ relieve(int percent)
     static int bad;
     int busy = px_busy(2);
     bad = fine_on && options.res - lowered > 0 && ((percent < 96 && busy > 60) || busy > 96) ? bad + 1 : 0;
-    if (bad < 3) return;
+    if (bad < 3 || FilesLoading()) return;             /* that is over soon */
     bad = 0;
     lowered++;
     px_log("the picture is too much work: now %d times the resolution", options.res + 1 - lowered);
@@ -327,6 +335,7 @@ start(const char *path)
         sound = px_audio_open(44100);
     }
     changed = 0;
+    cdr_quick = !options.slowcd;
     retro_init();
     if (!retro_load_game(&g)) {
         retro_deinit();
@@ -438,10 +447,13 @@ state_thumb(int slot, uint16_t *rgb565, uint32_t *when)      /* core 0 */
 /* ---------------- the time ---------------- */
 
 static volatile int speed = -1, shown;
+static volatile unsigned longest;
 
 int psx_speed(void) { return running ? speed : -1; }
 int psx_fps(void)   { return shown; }
 int psx_rate(void)  { return running ? (int) (fps * 1000 + 0.5) : 0; }
+
+unsigned psx_longest(void) { unsigned t = longest; longest = 0; return t; }
 
 static void
 request(void)
@@ -453,7 +465,7 @@ request(void)
         case DO_RESET:   if (running) retro_reset(); break;
         case DO_SAVE:    ok = running && state_save(arg_n); break;
         case DO_LOAD:    ok = running && state_load(arg_n); break;
-        case DO_OPTIONS: changed = 1; lowered = 0; if (running) { controllers(); improve(); } break;
+        case DO_OPTIONS: changed = 1; lowered = 0; cdr_quick = !options.slowcd; if (running) { controllers(); improve(); } break;
         case DO_DISC:
             ok = running && has_disc && disc.set_eject_state(true) && disc.set_image_index(arg_n);
             /* the game has to see the lid open for a while */
@@ -488,7 +500,10 @@ psx_main(void *unused)
             audio_status(true, have > full ? 100 : have * 100 / full, have < 44100 / 60);
         }
         fine_frame();
+        uint64_t begin = px_micros();
         retro_run();
+        begin = px_micros() - begin;
+        if (begin > longest) longest = begin;
         frames++;
 
         /* the time of the console goes by as the real one does */

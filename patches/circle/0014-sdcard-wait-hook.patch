@@ -1,0 +1,23 @@
+diff --git a/addon/SDCard/emmc.cpp b/addon/SDCard/emmc.cpp
+index 2e921a54..3e935db7 100644
+--- a/addon/SDCard/emmc.cpp
++++ b/addon/SDCard/emmc.cpp
+@@ -2610,6 +2610,9 @@ int CEMMCDevice::DoWrite (u8 *buf, size_t buf_size, u32 block_no)
+ 	return buf_size;
+ }
+ 
++/* PiPSX: called while the card lets us wait, so that the other threads of the core go on */
++void (*g_pSDCardWait) (void) = 0;
++
+ #ifndef USE_SDHOST
+ 
+ int CEMMCDevice::TimeoutWait (unsigned long reg, unsigned mask, int value, unsigned usec)
+@@ -2628,6 +2631,8 @@ int CEMMCDevice::TimeoutWait (unsigned long reg, unsigned mask, int value, unsig
+ #ifdef NO_BUSY_WAIT
+ 		CScheduler::Get ()->Yield ();
+ #endif
++		// the next block mostly comes at once; the first one and writing take long
++		if (g_pSDCardWait && m_pTimer->GetClockTicks () - nStartTicks >= 20 * (CLOCKHZ / 1000000)) (*g_pSDCardWait) ();
+ 	}
+ 
+ 	return 0;

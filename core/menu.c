@@ -40,7 +40,7 @@ static const struct { const char *name; int *v; int max; } ini[] = {
     { "volume", &options.volume, 10 }, { "shape", &options.shape, SHAPE_COUNT - 1 }, { "border", &options.border, 2 },
     { "follow", &options.follow, 1 }, { "bluetooth", &options.bluetooth, 1 }, { "gpiojoy", &options.gpiojoy, 2 },
     { "resolution", &options.res, 3 }, { "steady", &options.steady, 2 }, { "textures", &options.texture, 2 }, { "colors", &options.colors, 1 }, { "filter", &options.filter, FILTER_COUNT - 1 }, { "dither", &options.dither, 1 }, { "skip", &options.skip, 1 }, { "smooth", &options.smooth, 2 },
-    { "reverb", &options.reverb, 1 }, { "bootlogo", &options.bootlogo, 1 }, { "hle", &options.hle, 1 }, { "sharedcard", &options.sharedcard, 1 },
+    { "reverb", &options.reverb, 1 }, { "bootlogo", &options.bootlogo, 1 }, { "hle", &options.hle, 1 }, { "sharedcard", &options.sharedcard, 1 }, { "slowcd", &options.slowcd, 1 },
     { "padtype1", &options.padtype[0], PADTYPE_COUNT - 1 }, { "padtype2", &options.padtype[1], PADTYPE_COUNT - 1 }, { "swap", &options.swap, 1 }
 };
 #define INI (int) (sizeof ini / sizeof *ini)
@@ -268,7 +268,7 @@ enum { R_NONE, R_RESUME, R_SAVE, R_LOAD, R_DISC, R_RESET, R_STOP,
        R_LEVEL, R_RES, R_STEADY, R_TEXTURE, R_COLORS, R_FILTER, R_DITHER, R_SKIP, R_FOLLOW, R_SHAPE, R_BORDER, R_SPEED,
        R_OUT, R_PLAYS, R_VOLUME, R_SMOOTH, R_REVERB, R_TONE,
        R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, R_BTPAIRED, R_BTDEV,
-       R_BIOS = R_BTDEV + 6, R_HLE, R_LOGO, R_CARD,
+       R_BIOS = R_BTDEV + 6, R_HLE, R_LOGO, R_CARD, R_CDTIME,
        R_WLAN, R_NETNAME, R_NETSTATE, R_WEB, R_SHARE, R_SHAREPW,
        R_LANGUAGE, R_PI, R_VERSION, R_DEFAULTS, R_RESTART, R_OFF };
 static int rows[24], nrows;
@@ -419,7 +419,7 @@ build(void)
     static const int pic[]   = { R_LEVEL, R_RES, R_STEADY, R_TEXTURE, R_COLORS, R_DITHER, R_FILTER, R_SKIP, R_FOLLOW, R_SHAPE, R_BORDER, R_SPEED, 0 };
     static const int snd[]   = { R_OUT, R_PLAYS, R_VOLUME, R_SMOOTH, R_REVERB, R_TONE, 0 };
     static const int pad[]   = { R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, 0 };
-    static const int con[]   = { R_BIOS, R_HLE, R_LOGO, R_CARD, 0 };
+    static const int con[]   = { R_BIOS, R_HLE, R_LOGO, R_CARD, R_CDTIME, 0 };
     static const int net[]   = { R_WLAN, R_NETNAME, R_NETSTATE, R_WEB, R_SHARE, R_SHAREPW, 0 };
     static const int sys[]   = { R_LANGUAGE, R_PI, R_VERSION, R_DEFAULTS, R_RESTART, R_OFF, 0 };
     static const int *const all[AREAS] = { game, NULL, pic, snd, pad, con, net, sys };
@@ -524,6 +524,7 @@ label(int r)
         case R_BTSCAN:   return T("  Controller suchen", "  find controllers");
         case R_BTPAIRED: return T("  Gekoppelte vergessen", "  forget paired");
         case R_BIOS:     return T("BIOS-Dateien", "BIOS files");
+        case R_CDTIME:   return T("Suchen auf der CD", "Searching on the disc");
         case R_HLE:      return T("Immer eingebautes BIOS", "Always built-in BIOS");
         case R_LOGO:     return T("Startbild der Konsole", "Console start-up picture");
         case R_CARD:     return T("Memory Card 1", "Memory card 1");
@@ -624,6 +625,7 @@ value(int r, int *change)
             if (!bios_files) return T("keine, eingebautes läuft", "none, built-in runs");
             snprintf(b, sizeof b, "%d", bios_files);
             return b;
+        case R_CDTIME:   CH options.slowcd ? T("wie die Konsole", "as the console") : T("schnell", "fast");
         case R_HLE:      CH onoff(options.hle);
         case R_LOGO:     CH onoff(options.bootlogo);
         case R_CARD:     CH options.sharedcard ? T("eine für alle Spiele", "one for all games") : T("eine pro Spiel", "one for each game");
@@ -723,6 +725,7 @@ act(int r, int d)
         case R_SWAP:     options.swap ^= 1; break;
         case R_GPIO:     options.gpiojoy = wrap(options.gpiojoy + s, 3); break;
         case R_BT:       options.bluetooth ^= 1; build(); break;
+        case R_CDTIME:   options.slowcd ^= 1; break;
         case R_HLE:      options.hle ^= 1; if (psx_running()) say(T("Gilt ab dem nächsten Start des Spiels.", "Takes effect when the game is started again.")); break;
         case R_LOGO:     options.bootlogo ^= 1; if (!bios_files) say(T("Das Startbild gibt es nur mit einer BIOS-Datei im Ordner bios.", "This needs a BIOS file in the folder bios.")); break;
         case R_CARD:     options.sharedcard ^= 1; if (psx_running()) say(T("Gilt ab dem nächsten Start des Spiels.", "Takes effect when the game is started again.")); break;
