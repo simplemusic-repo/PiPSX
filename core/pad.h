@@ -16,7 +16,8 @@ extern "C" {
 #define PAD_HOME    (1u << 12)
 #define PAD_BITS    20
 
-#define PAD_SLOTS 14            /* 0-3 USB, 4-7 Bluetooth, 8-9 joysticks on the GPIO pins, 10-13 second pads of twin USB adapters */
+#define PAD_SLOTS 18            /* 0-3 USB, 4-7 Bluetooth, 8-9 joysticks on the GPIO pins, 10-13 second pads of twin USB adapters,
+                                   14-17 USB controllers with a protocol of their own (kernel/usbinput.cpp) */
 typedef struct { int there, known, x, y, rx, ry; uint32_t bits; char name[32]; } pad_t;
 extern pad_t pads[PAD_SLOTS];
 void pad_set_name(int slot, const char *name);                          /* the device's own name */

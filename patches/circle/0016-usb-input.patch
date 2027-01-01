@@ -1,0 +1,163 @@
+PiPSX: a hook for its own USB drivers, whole packets for controllers, DragonRise pads, pulling out devices on the Pi 3
+
+diff --git a/include/circle/usb/usbdevice.h b/include/circle/usb/usbdevice.h
+index 646f904..acfab4b 100644
+--- a/include/circle/usb/usbdevice.h
++++ b/include/circle/usb/usbdevice.h
+@@ -138,4 +138,7 @@ private:
+ #endif
+ };
+ 
++// PiPSX: is asked for a driver for each interface of a new device; 0: none, go on as usual
++extern CUSBFunction *(*g_pUSBFunctionHook) (CUSBFunction *pInterface);
++
+ #endif
+diff --git a/lib/usb/dwhcidevice.cpp b/lib/usb/dwhcidevice.cpp
+index 66033b4..17b7494 100644
+--- a/lib/usb/dwhcidevice.cpp
++++ b/lib/usb/dwhcidevice.cpp
+@@ -387,6 +387,49 @@ boolean CDWHCIDevice::SubmitAsyncRequest (CUSBRequest *pURB, unsigned nTimeoutMs
+ void CDWHCIDevice::CancelDeviceTransactions (CUSBDevice *pUSBDevice)
+ {
+ #ifdef USE_USB_SOF_INTR
++	// PiPSX: a device behind a hub was pulled out. What is under way for it has to end before
++	// it is deleted: a channel that is halted puts its transaction back into the queue, and it
++	// was started again later for a device that no longer existed. The others are left alone.
++	if (m_bRootPortEnabled)
++	{
++		for (unsigned nTry = 0; nTry < 30; nTry++)
++		{
++			boolean bActive = FALSE;
++			for (unsigned nChannel = 0; nChannel < m_nChannels; nChannel++)
++			{
++				EnterCritical (IRQ_LEVEL);
++				CDWHCITransferStageData *pStageData = m_pStageData[nChannel];
++				if (pStageData != 0 && pStageData->GetDevice () == pUSBDevice)
++				{
++					bActive = TRUE;
++					if (nTry == 29)		// it does not answer at all
++					{
++						DisableChannelInterrupt (nChannel);
++						m_pStageData[nChannel] = 0;
++						FreeChannel (nChannel);
++						delete pStageData->GetURB ();
++						delete pStageData;
++					}
++					else
++					{
++						CDWHCIRegister Character (DWHCI_HOST_CHAN_CHARACTER (nChannel));
++						Character.Read ();
++						if (Character.IsSet (DWHCI_HOST_CHAN_CHARACTER_ENABLE))
++						{
++							Character.And (~DWHCI_HOST_CHAN_CHARACTER_ENABLE);
++							Character.Or (DWHCI_HOST_CHAN_CHARACTER_DISABLE);
++							Character.Write ();
++						}
++					}
++				}
++				LeaveCritical ();
++			}
++			if (bActive) CTimer::SimpleusDelay (500);
++			m_TransactionQueue.FlushDevice (pUSBDevice);
++			if (!bActive) break;
++		}
++		return;
++	}
+ 	m_TransactionQueue.FlushDevice (pUSBDevice);
+ #endif
+ 	AbortActiveChannels ();
+@@ -1139,7 +1182,15 @@ void CDWHCIDevice::ChannelInterruptHandler (unsigned nChannel)
+ 	}
+ 
+ 	CDWHCITransferStageData *pStageData = m_pStageData[nChannel];
+-	assert (pStageData != 0);
++	if (pStageData == 0)		// PiPSX: a device was pulled out, and its channel has one more word to say
++	{
++		CDWHCIRegister Interrupt (DWHCI_HOST_CHAN_INT (nChannel));
++		Interrupt.Read ();
++		Interrupt.Write ();
++		DisableChannelInterrupt (nChannel);
++
++		return;
++	}
+ 	CUSBRequest *pURB = pStageData->GetURB ();
+ 	assert (pURB != 0);
+ 
+diff --git a/lib/usb/usbdevice.cpp b/lib/usb/usbdevice.cpp
+index ccb29bb..cc43e0e 100644
+--- a/lib/usb/usbdevice.cpp
++++ b/lib/usb/usbdevice.cpp
+@@ -32,6 +32,8 @@
+ 
+ #define MAX_CONFIG_DESC_SIZE		1024		// best guess
+ 
++CUSBFunction *(*g_pUSBFunctionHook) (CUSBFunction *pInterface) = 0;	// PiPSX
++
+ static const char FromDevice[] = "usbdev";
+ 
+ #if RASPPI <= 3
+@@ -415,9 +417,10 @@ boolean CUSBDevice::Initialize (void)
+ 		m_pFunction[nFunction] = new CUSBFunction (this, m_pConfigParser);
+ 		assert (m_pFunction[nFunction] != 0);
+ 
+-		CUSBFunction *pChild = 0;
++		// PiPSX: its own drivers for controllers, keyboards and mice come first
++		CUSBFunction *pChild = g_pUSBFunctionHook != 0 ? (*g_pUSBFunctionHook) (m_pFunction[nFunction]) : 0;
+ 
+-		if (nFunction == 0)
++		if (nFunction == 0 && pChild == 0)
+ 		{
+ 			pChild = CUSBDeviceFactory::GetDevice (m_pFunction[nFunction], GetName (DeviceNameVendor));
+ 			if (pChild == 0)
+diff --git a/lib/usb/usbgamepad.cpp b/lib/usb/usbgamepad.cpp
+index dbd75a4..af84c56 100644
+--- a/lib/usb/usbgamepad.cpp
++++ b/lib/usb/usbgamepad.cpp
+@@ -60,7 +60,22 @@ CUSBGamePadDevice::~CUSBGamePadDevice (void)
+ boolean CUSBGamePadDevice::Configure (void)
+ {
+ 	assert (m_usReportSize != 0);
+-	if (!CUSBHIDDevice::ConfigureHID (m_bLongerReports && m_usReportSize < 64 ? 64 : m_usReportSize))
++	unsigned nRequest = m_usReportSize;
++	if (m_bLongerReports)		// PiPSX: whole packets, for reports that are longer than the descriptor says.
++	{				// Not more: a request only ends early with a packet that is not full
++		CUSBFunction Copy (this);
++		const TUSBEndpointDescriptor *pEndpoint;
++		while ((pEndpoint = (const TUSBEndpointDescriptor *) Copy.GetDescriptor (DESCRIPTOR_ENDPOINT)) != 0)
++		{
++			unsigned nPacket = pEndpoint->wMaxPacketSize & 0x7FF;
++			if ((pEndpoint->bmAttributes & 3) == 3 && (pEndpoint->bEndpointAddress & 0x80) && nPacket > 0)
++			{
++				nRequest = (nRequest + nPacket - 1) / nPacket * nPacket;
++				break;
++			}
++		}
++	}
++	if (!CUSBHIDDevice::ConfigureHID (nRequest))
+ 	{
+ 		CLogger::Get ()->Write (FromUSBPad, LogError, "Cannot configure HID device");
+ 
+diff --git a/lib/usb/usbgamepadstandard.cpp b/lib/usb/usbgamepadstandard.cpp
+index 37c19c1..8f626ed 100644
+--- a/lib/usb/usbgamepadstandard.cpp
++++ b/lib/usb/usbgamepadstandard.cpp
+@@ -353,7 +353,7 @@ void CUSBGamePadStandardDevice::DecodeReport (const u8 *pReportBuffer)
+ 		int ix = -1, iy = -1;
+ 		for (int i = 0; i < naxes && i < MAX_AXIS; i++)
+ 		{
+-			if (axusage[i] == HID_USAGE_X && ix < 0) ix = i;
++			if (axusage[i] == HID_USAGE_X && (ix < 0 || iy < 0)) ix = i;	// the DragonRise 0079:0011 says X, X, X, X, Y: the last one counts
+ 			if (axusage[i] == HID_USAGE_Y && iy < 0) iy = i;
+ 		}
+ 		if (ix >= 0 && iy >= 0 && (ix != 0 || iy != 1))
+@@ -363,8 +363,9 @@ void CUSBGamePadStandardDevice::DecodeReport (const u8 *pReportBuffer)
+ 			Copy[n++] = m_State.axes[ix];
+ 			Copy[n++] = m_State.axes[iy];
+ 			for (int i = 0; i < naxes && i < MAX_AXIS; i++)
+-				if (i != ix && i != iy) Copy[n++] = m_State.axes[i];
++				if (i != ix && i != iy && axusage[i] != HID_USAGE_X) Copy[n++] = m_State.axes[i];
+ 			for (int i = 0; i < n; i++) m_State.axes[i] = Copy[i];
++			m_State.naxes = n;
+ 		}
+ 	}
+ 

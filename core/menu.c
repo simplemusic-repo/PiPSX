@@ -24,6 +24,9 @@
 #define W MENU_W
 #define H MENU_H_
 
+/* the keys of FN_: arrows, X C S D for cross circle square triangle, Q R for L1 R1, W E for L2 R2,
+   L3 and R3 on F and G, Space select, Enter start */
+#define KEYS_FIRST { 0x148, 0x150, 0x14B, 0x14D, 0x2D, 0x2E, 0x1F, 0x20, 0x10, 0x13, 0x11, 0x12, 0x21, 0x22, 0x39, 0x1C }
 #ifdef PX_SLOW                                          /* Pi 3, Zero 2 W: the level "low" */
 #define FIRST_RES 0
 #define FIRST_TEXTURE 0
@@ -33,11 +36,13 @@
 #endif
 static const px_options defaults = {
     .language = 1, .sound = SND_AUTO, .volume = 8, .shape = SHAPE_AUTO, .border = 0, .follow = 1, .bluetooth = 1,
-    .res = FIRST_RES, .steady = 2, .texture = FIRST_TEXTURE, .colors = 1, .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0
+    .res = FIRST_RES, .steady = 2, .texture = FIRST_TEXTURE, .colors = 1, .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0,
+    .mouse = 0, .mousespeed = 2, .keyboard = 1, .keys = KEYS_FIRST
 };
 px_options options = {
     .language = 1, .sound = SND_AUTO, .volume = 8, .shape = SHAPE_AUTO, .border = 0, .follow = 1, .bluetooth = 1,
-    .res = FIRST_RES, .steady = 2, .texture = FIRST_TEXTURE, .colors = 1, .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0
+    .res = FIRST_RES, .steady = 2, .texture = FIRST_TEXTURE, .colors = 1, .dither = 1, .smooth = 2, .reverb = 1, .bootlogo = 0,
+    .mouse = 0, .mousespeed = 2, .keyboard = 1, .keys = KEYS_FIRST
 };
 
 /* ---------------- sys/pipsx.ini ---------------- */
@@ -48,7 +53,8 @@ static const struct { const char *name; int *v; int max; } ini[] = {
     { "follow", &options.follow, 1 }, { "bluetooth", &options.bluetooth, 1 }, { "gpiojoy", &options.gpiojoy, 2 },
     { "resolution", &options.res, 3 }, { "steady", &options.steady, 2 }, { "textures", &options.texture, 2 }, { "colors", &options.colors, 1 }, { "filter", &options.filter, FILTER_COUNT - 1 }, { "dither", &options.dither, 1 }, { "skip", &options.skip, 1 }, { "smooth", &options.smooth, 2 },
     { "reverb", &options.reverb, 1 }, { "bootlogo", &options.bootlogo, 1 }, { "hle", &options.hle, 1 }, { "sharedcard", &options.sharedcard, 1 }, { "slowcd", &options.slowcd, 1 }, { "clock", &options.clock, 2 },
-    { "padtype1", &options.padtype[0], PADTYPE_COUNT - 1 }, { "padtype2", &options.padtype[1], PADTYPE_COUNT - 1 }, { "swap", &options.swap, 1 }
+    { "padtype1", &options.padtype[0], PADTYPE_COUNT - 1 }, { "padtype2", &options.padtype[1], PADTYPE_COUNT - 1 }, { "swap", &options.swap, 1 },
+    { "mouse", &options.mouse, 2 }, { "mousespeed", &options.mousespeed, MOUSE_SPEEDS - 1 }, { "keyboard", &options.keyboard, 2 }
 };
 #define INI (int) (sizeof ini / sizeof *ini)
 
@@ -73,6 +79,9 @@ options_load(void)
             }
             while (*s == ' ') s++;
             if (*s) snprintf(options.mapname[m++], sizeof options.mapname[0], "%.31s", s);
+        } else if (!strncmp(line, "keys = ", 7)) {                      /* scan codes of FN_ */
+            char *s = line + 7;
+            for (int i = 0; i < PAD_FUNCTIONS; i++) { long k = strtol(s, &s, 10); options.keys[i] = k > 0 && k < 0x200 ? k : 0; }
         } else if (!strncmp(line, "last = ", 7)) snprintf(last_game, sizeof last_game, "%s", line + 7);
         else if (sscanf(line, "%39[a-z0-9] = %d", name, &v) == 2)
             for (int i = 0; i < INI; i++) if (!strcmp(name, ini[i].name) && v >= 0 && v <= ini[i].max) *ini[i].v = v;
@@ -87,6 +96,11 @@ options_save(void)
     FILE *f = fopen(root_path("sys/pipsx.ini", path, sizeof path), "w");
     if (!f) return;
     for (int i = 0; i < INI; i++) fprintf(f, "%s = %d\n", ini[i].name, *ini[i].v);
+    if (memcmp(options.keys, defaults.keys, sizeof options.keys)) {
+        fprintf(f, "keys =");
+        for (int i = 0; i < PAD_FUNCTIONS; i++) fprintf(f, " %d", options.keys[i]);
+        fprintf(f, "\n");
+    }
     if (last_game[0]) fprintf(f, "last = %s\n", last_game);
     for (int m = 0; m < PAD_MAPS; m++)
         if (options.mapname[m][0]) {
@@ -283,11 +297,12 @@ enum { A_GAME, A_GAMES, A_PICTURE, A_SOUND, A_PADS, A_CONSOLE, A_NET, A_SYSTEM, 
 enum { R_NONE, R_RESUME, R_SAVE, R_LOAD, R_DISC, R_RESET, R_STOP,
        R_LEVEL, R_RES, R_STEADY, R_TEXTURE, R_COLORS, R_FILTER, R_DITHER, R_SKIP, R_FOLLOW, R_SHAPE, R_BORDER, R_SPEED,
        R_OUT, R_PLAYS, R_VOLUME, R_SMOOTH, R_REVERB, R_TONE,
-       R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, R_BTPAIRED, R_BTDEV,
+       R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_KEYS, R_KEYSET, R_MOUSE, R_MSPEED, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, R_BTPAIRED, R_BTDEV,
        R_BIOS = R_BTDEV + 6, R_HLE, R_LOGO, R_CARD, R_CDTIME, R_CLOCK,
        R_WLAN, R_NETNAME, R_NETSTATE, R_WEB, R_SHARE, R_SHAREPW,
        R_LANGUAGE, R_PI, R_VERSION, R_DEFAULTS, R_RESTART, R_OFF };
-static int rows[24], nrows;
+static int rows[32], nrows;
+static int mouse_there;
 
 static int  top(void)        { return depth < 0 ? -1 : screen[depth]; }
 static void push(int s)      { if (depth < 5) screen[++depth] = s; dirty = 1; }
@@ -417,6 +432,8 @@ write_text(int what, const char *title_, const char *now)
 static int  as_slot = -1, as_fn;
 static char as_name[32];
 static signed char as_map[PAD_FUNCTIONS];
+static int  as_keys[PAD_FUNCTIONS], as_key;      /* the same for the keyboard: scan codes; the one just pressed */
+#define KEYBOARD (-2)                           /* as_slot */
 static uint64_t as_until;
 #define AS_SECONDS 8
 
@@ -434,7 +451,7 @@ build(void)
     static const int game[]  = { R_RESUME, R_SAVE, R_LOAD, R_DISC, R_RESET, R_STOP, 0 };
     static const int pic[]   = { R_LEVEL, R_RES, R_STEADY, R_TEXTURE, R_COLORS, R_DITHER, R_FILTER, R_SKIP, R_FOLLOW, R_SHAPE, R_BORDER, R_SPEED, 0 };
     static const int snd[]   = { R_OUT, R_PLAYS, R_VOLUME, R_SMOOTH, R_REVERB, R_TONE, 0 };
-    static const int pad[]   = { R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, 0 };
+    static const int pad[]   = { R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_KEYS, R_KEYSET, R_MOUSE, R_MSPEED, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, 0 };
     static const int con[]   = { R_BIOS, R_HLE, R_LOGO, R_CARD, R_CDTIME, R_CLOCK, 0 };
     static const int net[]   = { R_WLAN, R_NETNAME, R_NETSTATE, R_WEB, R_SHARE, R_SHAREPW, 0 };
     static const int sys[]   = { R_LANGUAGE, R_PI, R_VERSION, R_DEFAULTS, R_RESTART, R_OFF, 0 };
@@ -446,6 +463,8 @@ build(void)
     for (const int *r = all[area]; *r; r++) {
         if (*r == R_DISC && psx_discs() < 2) continue;
         if (*r == R_DITHER && options.colors) continue;         /* there is nothing to hide then */
+        if (*r == R_KEYSET && !options.keyboard) continue;
+        if ((*r == R_MOUSE && !mouse_there) || (*r == R_MSPEED && (!mouse_there || !options.mouse))) continue;
         if ((*r == R_BTSTATE || *r == R_BTSCAN) && !options.bluetooth) continue;
         rows[nrows++] = *r;
     }
@@ -534,6 +553,10 @@ label(int r)
         case R_TYPE2:    return T("  erscheint als", "  works as");
         case R_SWAP:     return T("Spieler tauschen", "Swap players");
         case R_ASSIGN:   return T("Tasten zuweisen", "Assign buttons");
+        case R_KEYS:     return T("Tastatur", "Keyboard");
+        case R_KEYSET:   return T("  Tasten festlegen", "  set its keys");
+        case R_MOUSE:    return T("PlayStation-Maus", "PlayStation mouse");
+        case R_MSPEED:   return T("  Tempo", "  speed");
         case R_GPIO:     return T("Joysticks an GPIO", "Joysticks via GPIO");
         case R_BT:       return "Bluetooth";
         case R_BTSTATE:  return T("  Zustand", "  state");
@@ -564,6 +587,7 @@ label(int r)
 static const char *onoff(int v) { return v ? T("An", "On") : T("Aus", "Off"); }
 
 static int  player_slot(int player);
+static int  mouse_port(void);
 
 static const char *
 net_state(void)
@@ -622,14 +646,21 @@ value(int r, int *change)
         case R_REVERB:   CH onoff(options.reverb);
         case R_P1:
         case R_P2: {
-            int s = player_slot(r == R_P2);
-            if (s < 0) return r == R_P1 ? T("nur Tastatur", "keyboard only") : T("keiner", "none");
-            snprintf(b, sizeof b, "%s%s", pads[s].name[0] ? pads[s].name : "?", r == R_P1 ? T(" + Tastatur", " + keyboard") : "");
+            int pl = r == R_P2, m = mouse_port(), who = m == 0 ? pl - 1 : pl, s = who < 0 ? -1 : player_slot(who), k = who >= 0 && options.keyboard == who + 1;
+            if (m == pl) return T("Maus", "mouse");
+            if (s < 0) return k ? T("nur Tastatur", "keyboard only") : T("keiner", "none");
+            snprintf(b, sizeof b, "%s%s", pads[s].name[0] ? pads[s].name : "?", k ? T(" + Tastatur", " + keyboard") : "");
             return b;
         }
         case R_TYPE1:
         case R_TYPE2:    CH options.padtype[r == R_TYPE2] == PADTYPE_DIGITAL ? T("Digital", "Digital") : "DualShock";
         case R_SWAP:     CH onoff(options.swap);
+        case R_KEYS:     CH options.keyboard == 0 ? T("spielt nicht mit", "does not play") : options.keyboard == 1 ? T("Spieler 1", "player 1") : T("Spieler 2", "player 2");
+        case R_MOUSE:    CH options.mouse == 0 ? T("Aus, nur im Menü", "Off, only in the menu") : options.mouse == 1 ? T("Anschluss 1", "port 1") : T("Anschluss 2, wenn frei", "port 2, if free");
+        case R_MSPEED: {
+            static const char *const de[MOUSE_SPEEDS] = { "sehr langsam", "langsam", "normal", "schnell", "sehr schnell" }, *const en[MOUSE_SPEEDS] = { "very slow", "slow", "normal", "fast", "very fast" };
+            CH T(de, en)[options.mousespeed];
+        }
         case R_GPIO:     CH options.gpiojoy == 0 ? T("Aus", "Off") : options.gpiojoy == 1 ? T("einer", "one") : T("zwei", "two");
         case R_BT:       CH onoff(options.bluetooth);
         case R_BTSTATE:  bt_status(b, options.language); return b;
@@ -690,7 +721,9 @@ start_assign(int s)
 {
     as_slot = s;
     as_fn   = 0;
-    snprintf(as_name, sizeof as_name, "%s", pads[s].name);
+    snprintf(as_name, sizeof as_name, "%s", s == KEYBOARD ? T("Tastatur", "Keyboard") : pads[s].name);
+    memset(as_keys, 0, sizeof as_keys);
+    as_key  = 0;
     memset(as_map, -1, sizeof as_map);
     as_until = 0;
     push(ASSIGN);
@@ -728,6 +761,9 @@ choice(int r, int *n)
         case R_SMOOTH:   *n = 3; return &options.smooth;
         case R_TYPE1:    *n = PADTYPE_COUNT; return &options.padtype[0];
         case R_TYPE2:    *n = PADTYPE_COUNT; return &options.padtype[1];
+        case R_KEYS:     *n = 3; return &options.keyboard;
+        case R_MOUSE:    *n = 3; return &options.mouse;
+        case R_MSPEED:   *n = MOUSE_SPEEDS; return &options.mousespeed;
         case R_GPIO:     *n = 3; return &options.gpiojoy;
         case R_CDTIME:   *n = 2; return &options.slowcd;
         case R_CLOCK:    *n = 3; return &options.clock;
@@ -781,6 +817,7 @@ listed(void)
     choose(list_row, list_at);
     build();
     if (was != options.sharedcard && psx_running()) say(T("Gilt ab dem nächsten Start des Spiels.", "Takes effect when the game is started again."));
+    if (list_row == R_MOUSE && options.mouse == 1) say(T("Nur für Spiele mit Maus: Der Controller ist jetzt Spieler 2.", "For games with a mouse only: the controller is player 2 now."));
     if (list_row == R_GPIO && options.gpiojoy) say(T("Belegung wie bei BMC64: 1: BCM 17 18 27 22 23, 2: BCM 5 6 12 13 19", "Wired as for BMC64: 1: BCM 17 18 27 22 23, 2: BCM 5 6 12 13 19"));
 }
 
@@ -815,6 +852,7 @@ act(int r)
             else start_assign(p);
             return;
         }
+        case R_KEYSET:   start_assign(KEYBOARD); return;
         case R_NETNAME:
             if (!bm_wlan_cfg_on()) bm_wlan_cfg_set_on(1);
             else bm_wlan_request_scan();
@@ -956,19 +994,13 @@ press(int k)
     } else if (at < n && k == K_CROSS) act(rows[at]);
 }
 
-/* the keyboard as player 1: arrows, X C S D for cross circle square triangle,
-   Q R for L1 R1, W E for L2 R2, Enter start, Space select */
-static uint32_t keyboard;               /* bits FN_ */
+static uint32_t keyboard;               /* what is held on it: bits FN_ */
 
 static int
 key_fn(unsigned scan)
 {
-    switch (scan) {
-        case 0x148: return FN_UP;       case 0x150: return FN_DOWN;     case 0x14B: return FN_LEFT;     case 0x14D: return FN_RIGHT;
-        case 0x2D:  return FN_CROSS;    case 0x2E:  return FN_CIRCLE;   case 0x1F:  return FN_SQUARE;   case 0x20:  return FN_TRIANGLE;
-        case 0x10:  return FN_L1;       case 0x13:  return FN_R1;       case 0x11:  return FN_L2;       case 0x12:  return FN_R2;
-        case 0x1C:  case 0x11C: return FN_START;    case 0x39: return FN_SELECT;    default: return -1;
-    }
+    for (int i = 0; i < PAD_FUNCTIONS; i++) if (options.keys[i] == (int) scan) return i;
+    return scan == 0x11C ? key_fn(0x1C) : -1;           /* both Enter keys do the same */
 }
 
 int
@@ -1001,7 +1033,7 @@ menu_key(int down, unsigned scan)
         else if (c && n < sizeof text - 1) { text[n] = c; text[n + 1] = 0; }
         return 1;
     }
-    if (top() == ASSIGN) { if (scan == 0x01) { depth--; dirty = 1; } return 1; }
+    if (top() == ASSIGN) { if (scan == 0x01) { depth--; dirty = 1; } else if (as_slot == KEYBOARD && scan != 0x57 && scan != 0x58) as_key = scan; return 1; }
     switch (scan) {
         case 0x148: press(K_UP); break;
         case 0x150: press(K_DOWN); break;
@@ -1085,8 +1117,32 @@ assign_step(void)
 {
     static uint32_t seen;
     static int      free_now;
-    const pad_t    *p = &pads[as_slot];
     uint64_t now = px_micros();
+    if (as_slot == KEYBOARD) {
+        int k = as_key;
+        as_key = 0;
+        if (!as_until) { as_until = now + AS_SECONDS * 1000000; dirty = 1; }
+        static int left;
+        int l = (int) ((as_until - now) / 1000000);
+        if (l != left) { left = l; dirty = 1; }
+        for (int i = 0; k && i < as_fn; i++) if (as_keys[i] == k) return;       /* has one already */
+        if (!k && now < as_until) return;
+        as_map[as_fn]  = k ? 1 : -1;
+        as_keys[as_fn] = k;
+        as_until = 0;
+        if (++as_fn < PAD_FUNCTIONS) return;
+        int some = 0;
+        for (int i = 0; i < PAD_FUNCTIONS; i++) some += as_keys[i] > 0;
+        if (some >= 6) {
+            memcpy(options.keys, as_keys, sizeof options.keys);
+            options_save();
+            say(T("Tasten gespeichert.", "Keys saved."));
+        }
+        depth--;
+        swallow = ~0u;
+        return;
+    }
+    const pad_t    *p = &pads[as_slot];
     uint32_t bits = p->bits;
     if (p->x < -20000) bits |= PAD_LEFT;
     if (p->x > 20000) bits |= PAD_RIGHT;
@@ -1154,10 +1210,12 @@ menu_pads(void)
 
     if (depth < 0) {
         swallow &= all;
+        int mouse = mouse_port();
         for (int pl = 0; pl < 2; pl++) {
             struct psx_input in = { 0 };
-            int      s = player_slot(pl);
-            uint32_t f = pl == 0 ? keyboard : 0;
+            int      who = mouse == 0 ? pl - 1 : pl;            /* with the mouse in front, everybody moves one on */
+            int      s = who < 0 || mouse == pl ? -1 : player_slot(who);
+            uint32_t f = who >= 0 && mouse != pl && options.keyboard == who + 1 ? keyboard : 0;
             if (s >= 0) {
                 f    |= functions(&pads[s], options.padtype[pl] == PADTYPE_DIGITAL) & ~swallow;
                 in.lx = pads[s].x; in.ly = pads[s].y; in.rx = pads[s].rx; in.ry = pads[s].ry;
@@ -1168,10 +1226,11 @@ menu_pads(void)
                 RETRO_DEVICE_ID_JOYPAD_L, RETRO_DEVICE_ID_JOYPAD_R, RETRO_DEVICE_ID_JOYPAD_L2, RETRO_DEVICE_ID_JOYPAD_R2,
                 RETRO_DEVICE_ID_JOYPAD_L3, RETRO_DEVICE_ID_JOYPAD_R3, RETRO_DEVICE_ID_JOYPAD_SELECT, RETRO_DEVICE_ID_JOYPAD_START };
             for (int i = 0; i < PAD_FUNCTIONS; i++) if (f >> i & 1) in.bits |= 1u << id[i];
-            in.there = pl == 0 || s >= 0;
+            in.mouse = mouse == pl;
+            in.there = pl == 0 || s >= 0 || in.mouse || (who >= 0 && options.keyboard == who + 1);
             psx_input[pl].bits = in.bits;
             psx_input[pl].lx = in.lx; psx_input[pl].ly = in.ly; psx_input[pl].rx = in.rx; psx_input[pl].ry = in.ry;
-            psx_input[pl].there = in.there;
+            psx_input[pl].there = in.there; psx_input[pl].mouse = in.mouse;
         }
         if (hit_home) { swallow = ~0u; open_menu(); was = ~0u; }
         return;
@@ -1192,7 +1251,122 @@ menu_pads(void)
     if ((gone >> FN_START & 1) && !(all >> FN_SELECT & 1)) press(K_START);
 }
 
+/* ---- the mouse: a pointer in the menu, in a game the PlayStation's own mouse ---- */
+
+enum { Z_AREA, Z_ROW, Z_STATE, Z_NET, Z_KEY, Z_ANSWER, Z_ITEM, Z_ERASE, Z_DONE };
+static struct { short x, y, w, h; int what, i; } zones[96];     /* what can be clicked, as it was drawn last */
+static int      nzones, mouse_x = W / 2, mouse_y = H / 2;
+static uint64_t mouse_seen;             /* the pointer goes when it rests */
+#define POINTER_TIME 6000000
+
+volatile struct psx_mouse psx_mouse;
+
+static void
+zone(int x, int y, int w, int h, int what, int i)
+{
+    if (nzones < (int) (sizeof zones / sizeof *zones)) zones[nzones++] = (__typeof__(zones[0])) { x, y, w, h, what, i };
+}
+
+/* where the PlayStation mouse is plugged in: 0, 1; -1: nowhere */
+static int
+mouse_port(void)
+{
+    if (!mouse_there || !options.mouse) return -1;
+    if (options.mouse == 1) return 0;
+    return player_slot(1) >= 0 || options.keyboard == 2 ? -1 : 1;
+}
+
+static void
+point_at(int z, int click)
+{
+    int i = zones[z].i, was_at = at, was_in = inside, was_list = list_at, was_slot = slot, was_yes = ask_yes, was_key = key_y * 10 + key_x;
+    switch (zones[z].what) {
+        case Z_AREA:
+            if (!click) return;
+            if (i != area) go_area(i);
+            inside = 1;
+            dirty  = 1;
+            return;
+        case Z_ROW:    at = i; inside = 1; break;
+        case Z_STATE:
+        case Z_NET:    slot = i; break;
+        case Z_KEY:    key_x = i % 10; key_y = i / 10; break;
+        case Z_ANSWER: ask_yes = i; break;
+        case Z_ITEM:   list_at = i; break;
+        case Z_ERASE:  if (click) press(K_SQUARE); return;
+        case Z_DONE:   if (click) press(K_START); return;
+    }
+    if (was_at != at || was_in != inside || was_list != list_at || was_slot != slot || was_yes != ask_yes || was_key != key_y * 10 + key_x) dirty = 1;
+    if (click) press(K_CROSS);
+}
+
+void
+menu_mouse(int there, int dx, int dy, int wheel, unsigned buttons)
+{
+    static unsigned was, held;          /* held: still down from the menu, not for the game */
+    static int      rest_x, rest_y, moved;
+    static uint64_t drawn;
+    static const int speed[MOUSE_SPEEDS] = { 1, 2, 4, 6, 9 };           /* quarters */
+    uint64_t now = px_micros();
+    unsigned hit = buttons & ~was;
+
+    was = buttons;
+    if (there != mouse_there) { mouse_there = there; dirty = 1; }
+    if (depth < 0) {
+        held &= buttons;
+        psx_mouse.buttons = buttons & 3 & ~held;
+        if (dx || dy) {
+            rest_x += dx * speed[options.mousespeed]; rest_y += dy * speed[options.mousespeed];
+            __atomic_fetch_add(&psx_mouse.dx, rest_x / 4, __ATOMIC_RELAXED);
+            __atomic_fetch_add(&psx_mouse.dy, rest_y / 4, __ATOMIC_RELAXED);
+            rest_x %= 4; rest_y %= 4;
+        }
+        if (hit & 4) { swallow = ~0u; open_menu(); }
+        return;
+    }
+    held = ~0u;
+    psx_mouse.buttons = 0;
+    psx_mouse.dx = psx_mouse.dy = 0;
+    if (dx || dy) {
+        mouse_x += dx; mouse_y += dy;
+        mouse_x = mouse_x < 0 ? 0 : mouse_x > W - 1 ? W - 1 : mouse_x;
+        mouse_y = mouse_y < 0 ? 0 : mouse_y > H - 1 ? H - 1 : mouse_y;
+        mouse_seen = now;
+        moved = 1;
+    }
+    if (mouse_seen && now - mouse_seen > POINTER_TIME) { mouse_seen = 0; dirty = 1; }
+    if (top() == ASSIGN) { if (hit & 2) { depth--; dirty = 1; } return; }
+    if ((moved && now - drawn > 20000) || (hit & 1)) {
+        drawn = now;
+        if (moved) dirty = 1;
+        moved = 0;
+        if (!psx_doing()) {
+            int z = nzones - 1;
+            while (z >= 0 && (mouse_x < zones[z].x || mouse_y < zones[z].y || mouse_x >= zones[z].x + zones[z].w || mouse_y >= zones[z].y + zones[z].h)) z--;
+            if (z >= 0) point_at(z, hit & 1);
+            else if ((hit & 1) && top() == LIST) press(K_CIRCLE);       /* beside the list */
+            if (hit & 1) return;                                        /* the zones belong to what was on the screen */
+        }
+    }
+    for (; wheel > 0; wheel--) if (top() == STATES) press(K_LEFT); else press(K_UP);
+    for (; wheel < 0; wheel++) if (top() == STATES) press(K_RIGHT); else press(K_DOWN);
+    if (hit & 2) press(K_CIRCLE);
+    else if (hit & 4) press(K_HOME);
+}
+
 /* ---------------- drawing the screens ---------------- */
+
+static void
+pointer(void)
+{
+    static const char *const shape[] = { "1", "11", "121", "1221", "12221", "122221", "1222221", "12222221", "122222221", "1222222221", "12222211111", "12212221", "121 12221",
+                                         "11  12221", "1    12221", "     12221", "      111" };
+    for (int j = 0; j < (int) (sizeof shape / sizeof *shape) * 2; j++)
+        for (int i = 0; shape[j / 2][i / 2]; i++) {
+            int x = mouse_x + i, y = mouse_y + j, c = shape[j / 2][i / 2];
+            if (c != ' ' && x < W && y < H) px[y * W + x] = c == '1' ? 0x101010 : 0xFFFFFF;
+        }
+}
 
 #define SIDE 236
 static const char *const area_symbol[AREAS] = { SYM_RIGHT, SYM_CROSS, SYM_SQUARE, SYM_CIRCLE, SYM_TRIANGLE, SYM_SQUARE, SYM_CIRCLE, SYM_TRIANGLE };
@@ -1221,6 +1395,7 @@ draw_main(void)
     for (int a = 0; a < AREAS; a++) {
         if (a == A_GAME && !psx_running()) continue;
         if (a == area) box(20, y, SIDE - 28, 50, 12, inside ? ROW : PICK, 256);
+        zone(20, y, SIDE - 28, 56, Z_AREA, a);
         print(1, 38, y + 9, area_symbol[a], a == area && !inside ? DARK : TEXT, 0);
         print(1, 74, y + 9, area_name(a), a == area ? inside ? TEXT : DARK : DIM, 0);
         y += 56;
@@ -1234,6 +1409,7 @@ draw_main(void)
         for (int i = 0; i < n && first + i < ngames; i++) {
             int k = first + i, yy = 100 + i * rh, on = inside && k == at;
             if (on) box(x0 + 8, yy, w - 28, rh - 4, 10, PICK, 256);
+            zone(x0 + 8, yy, w - 28, rh, Z_ROW, k);
             print(1, x0 + 26, yy + 7, games[k].name, on ? DARK : TEXT, w - 70);
         }
         if (ngames > n) {
@@ -1258,6 +1434,7 @@ draw_main(void)
         int yy = 100 + i * rh, on = inside && i == at, change, face = rh < 40 ? 0 : 1, in = (rh - 4 - px_faces[face].height) / 2;
         uint32_t c = on ? DARK : TEXT;
         if (on) box(x0 + 8, yy, w - 16, rh - 4, 10, PICK, 256);
+        zone(x0 + 8, yy, w - 16, rh, Z_ROW, i);
         const char *v = value(rows[i], &change);
         int e = print(face, x0 + 26, yy + in, label(rows[i]), c, 0), r = x0 + w - 26, room = r - e - 24 - 26, n;
         if (!v[0]) continue;
@@ -1284,6 +1461,7 @@ draw_states(void)
     for (int i = 0; i < SLOTS; i++) {
         int x = 32 + i % 5 * 180, y = 120 + i / 5 * 250, on = i == slot;
         box(x - 8, y - 8, THUMB_W + 16, THUMB_H + 62, 14, on ? PICK : PANEL, on ? 256 : 190);
+        zone(x - 8, y - 8, THUMB_W + 16, THUMB_H + 62, Z_STATE, i);
         if (has[i])
             for (int j = 0; j < THUMB_H; j++)
                 for (int k = 0; k < THUMB_W; k++) {
@@ -1316,6 +1494,7 @@ draw_nets(void)
         const bm_wlan_net_t *w = bm_wlan_net(f + i);
         int y = 100 + i * 50, on = f + i == slot, bars = w->rssi > -55 ? 4 : w->rssi > -67 ? 3 : w->rssi > -78 ? 2 : 1;
         if (on) box(32, y, W - 64, 46, 10, PICK, 256);
+        zone(32, y, W - 64, 50, Z_NET, f + i);
         print(1, 50, y + 7, w->ssid, on ? DARK : TEXT, W - 340);
         if (w->secure) right(0, W - 110, y + 12, T("mit Kennwort", "password"), on ? DARK : DIM);
         for (int k = 0; k < 4; k++) box(W - 90 + k * 11, y + 32 - k * 6, 7, 6 + k * 6, 2, k < bars ? GREEN : ROW, 256);
@@ -1333,10 +1512,15 @@ draw_write(void)
     int w = width(1, text), x = print(1, w > W - 220 ? W - 110 - w : 100, 126, text, TEXT, 0);
     box(80 - 60, 110, 60, 64, 0, BACK1, 256);
     box(x + 2, 124, 3, 34, 1, BLUE, 256);
+    if (mouse_there) {
+        box(W - 76, 114, 56, 56, 12, ROW, 256); middle(1, W - 48, 126, "OK", TEXT); zone(W - 76, 110, 60, 64, Z_DONE, 0);
+        box(20, 114, 56, 56, 12, ROW, 256); middle(1, 48, 126, SYM_LEFT, TEXT); zone(16, 110, 60, 64, Z_ERASE, 0);
+    }
     for (int j = 0; j < 4; j++)
         for (int i = 0; i < 10; i++) {
             int xx = 90 + i * 79, y = 220 + j * 88, on = i == key_x && j == key_y;
             box(xx, y, 70, 76, 12, on ? PICK : ROW, 256);
+            zone(xx, y, 70, 76, Z_KEY, j * 10 + i);
             c[0] = keys[key_set][j][i];
             if (c[0] == ' ') middle(0, xx + 35, y + 26, T("leer", "space"), on ? DARK : TEXT);
             else middle(2, xx + 35, y + 14, c, on ? DARK : TEXT);
@@ -1357,7 +1541,7 @@ draw_assign(void)
     print(2, 30, 18, T("Tasten zuweisen", "Assign buttons"), PICK, 0);
     box(160, 190, W - 320, 330, 20, PANEL, 220);
     middle(0, W / 2, 212, as_name, DIM);
-    middle(1, W / 2, 262, T("Drücke am Controller:", "Press on the controller:"), TEXT);
+    middle(1, W / 2, 262, as_slot == KEYBOARD ? T("Drücke auf der Tastatur:", "Press on the keyboard:") : T("Drücke am Controller:", "Press on the controller:"), TEXT);
     middle(2, W / 2, 318, n, TEXT);
     int left = as_until ? (int) ((as_until - px_micros()) / 1000000) + 1 : AS_SECONDS;
     snprintf(b, sizeof b, T("Gibt es die Taste nicht: %d s warten", "No such button: wait %d s"), left > AS_SECONDS ? AS_SECONDS : left);
@@ -1368,6 +1552,7 @@ draw_assign(void)
 static void
 window(int w, int h)
 {
+    nzones = 0;
     for (int i = 0; i < W * H; i++) px[i] = mix(px[i], 0, 140);
     box((W - w) / 2, (H - h) / 2, w, h, 20, PANEL, 256);
 }
@@ -1385,6 +1570,7 @@ draw_ask(void)
     for (int i = 0; i < 2; i++) {
         int x = W / 2 - 190 + i * 200, on = i == ask_yes;
         box(x, 376, 180, 54, 12, on ? PICK : ROW, 256);
+        zone(x, 376, 180, 54, Z_ANSWER, i);
         middle(1, x + 90, 387, i ? T("Ja", "Yes") : T("Nein", "No"), on ? DARK : TEXT);
     }
 }
@@ -1400,12 +1586,14 @@ draw_list(void)
     int x = W - 24 - 12 - w, y = row_y + row_h;
     if (y + h > H - 56) y = row_y - h - 4 >= 80 ? row_y - h - 4 : H - 56 - h;
     if (y < 8) y = 8;
+    nzones = 0;
     for (int i = 0; i < W * H; i++) px[i] = mix(px[i], 0, 90);
     box(x - 2, y - 2, w + 4, h + 4, 14, PICK, 256);
     box(x, y, w, h, 12, PANEL, 256);
     for (int i = 0; i < list_n; i++) {
         int yy = y + 8 + i * rh, on = i == list_at;
         if (on) box(x + 8, yy, w - 16, rh - 4, 9, PICK, 256);
+        zone(x, yy, w, rh, Z_ITEM, i);
         if (i == now) box(x + 22, yy + 15, 10, 10, 5, GREEN, 256);       /* as it is */
         choice_text(list_row, i, b, sizeof b);
         print(1, x + 46, yy + (rh - 4 - px_faces[1].height) / 2, b, on ? DARK : TEXT, 0);
@@ -1419,7 +1607,7 @@ menu_draw(uint32_t *pixels)
 {
     px = pixels;
     memcpy(px, background(), W * H * 4);
-    dirty = 0;
+    dirty = nzones = 0;
     int s = top();
     if (s == ASK) { draw_main(); draw_ask(); }
     else if (s == LIST) { draw_main(); draw_list(); }
@@ -1437,6 +1625,7 @@ menu_draw(uint32_t *pixels)
         box((W - w) / 2, H - 122, w, 48, 14, PICK, 256);
         print(0, (W - w) / 2 + 24, H - 110, message, DARK, w - 48);
     }
+    if (mouse_there && mouse_seen) pointer();
 }
 
 /* also: has the emulator finished what it was asked for? */

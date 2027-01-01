@@ -104,6 +104,12 @@ void PadsUpdate (CDeviceNameService &rNames)
 			CUSBGamePadDevice *p = (CUSBGamePadDevice *) rNames.GetDevice ("upad", i + 1, FALSE);
 			if (!p) continue;
 			s_State[i] = *p->GetInitialState ();
+			if (!(p->GetProperties () & GamePadPropertyIsKnown))	// it has not spoken yet: nothing is held
+			{
+				for (int a = 0; a < s_State[i].naxes; a++) s_State[i].axes[a].value = (s_State[i].axes[a].minimum + s_State[i].axes[a].maximum + 1) / 2;
+				for (int h = 0; h < s_State[i].nhats; h++) s_State[i].hats[h] = -1;
+				s_State[i].buttons = 0;
+			}
 			s_bThere[i + 4] = false;			// a twin's second pad counts once it has spoken
 			s_pPad[i] = p;
 			s_bNew[i] = true;

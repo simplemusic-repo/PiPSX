@@ -10,6 +10,7 @@
 #include "net/wlan.h"
 extern "C" void net_files_idle (void);
 #include "../core/pad.h"
+#include "usbinput.h"
 #include "../core/pipsx.h"
 #include "../core/menu.h"
 #include <circle/bcm2835.h>
@@ -157,17 +158,23 @@ static bool Contains (const u8 *p, u8 c)
 	return false;
 }
 
+void InputKeys (TInputKeys *pLast, u8 ucModifiers, const u8 *pKeys)
+{
+	for (unsigned i = 0; i < 8; i++)
+		if ((ucModifiers ^ pLast->ucModifiers) >> i & 1) PushKey (s_Modifier[i], ucModifiers >> i & 1);
+	pLast->ucModifiers = ucModifiers;
+	if (pKeys[0] >= 1 && pKeys[0] <= 3) return;		// too many keys: no information
+	for (u8 c : pLast->Keys) if (c >= 4 && c < 0x66 && !Contains (pKeys, c)) PushKey (s_Scan[c], false);
+	for (unsigned i = 0; i < 6; i++)
+		if (pKeys[i] >= 4 && pKeys[i] < 0x66 && !Contains (pLast->Keys, pKeys[i])) PushKey (s_Scan[pKeys[i]], true);
+	memcpy (pLast->Keys, pKeys, 6);
+}
+
+// a keyboard that Circle's own driver took (usbinput.cpp has the others)
 void CKernel::KeyStatus (unsigned char ucModifiers, const unsigned char RawKeys[6])
 {
-	static u8 s_Last[6], s_ucLastModifiers;
-	for (unsigned i = 0; i < 8; i++)
-		if ((ucModifiers ^ s_ucLastModifiers) >> i & 1) PushKey (s_Modifier[i], ucModifiers >> i & 1);
-	s_ucLastModifiers = ucModifiers;
-	if (RawKeys[0] >= 1 && RawKeys[0] <= 3) return;		// too many keys: no information
-	for (u8 c : s_Last) if (c >= 4 && c < 0x66 && !Contains (RawKeys, c)) PushKey (s_Scan[c], false);
-	for (unsigned i = 0; i < 6; i++)
-		if (RawKeys[i] >= 4 && RawKeys[i] < 0x66 && !Contains (s_Last, RawKeys[i])) PushKey (s_Scan[RawKeys[i]], true);
-	memcpy (s_Last, RawKeys, 6);
+	static TInputKeys s_Last;
+	InputKeys (&s_Last, ucModifiers, RawKeys);
 }
 
 void CKernel::KeyboardRemoved (CDevice *, void *)
@@ -193,6 +200,11 @@ void CKernel::UpdateInput (void)
 		}
 	}
 	PadsUpdate (m_DeviceNameService);
+	InputUpdate ();
+	int nMouseX, nMouseY, nWheel;
+	unsigned nButtons;
+	bool bMouse = InputMouse (&nMouseX, &nMouseY, &nWheel, &nButtons);
+	menu_mouse (bMouse, nMouseX, nMouseY, nWheel, nButtons);
 	GpioJoyUpdate ();
 	static unsigned nRepeat, nRepeatAt;
 	while (s_nKeyOut != s_nKeyIn)
@@ -302,6 +314,7 @@ void CKernel::MainLoop (void)
 	m_LogBuffer.EnableFile ();
 	m_Logger.Write (From, LogNotice, "starting USB");
 	m_bUSB = strcmp (m_Options.GetAppOptionString ("usb", "on"), "off") != 0;	// off: for QEMU
+	InputInitialize ();
 	if (m_bUSB && !m_USBHCI.Initialize ()) m_Logger.Write (From, LogError, "USB does not start");
 	m_LogBuffer.Flush ();
 	ThreadsStart ();

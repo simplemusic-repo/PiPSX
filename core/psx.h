@@ -16,7 +16,9 @@ int  psx_disc(void);
 const char *psx_error(void);                            /* what the emulator said last */
 
 /* what the controllers do, for the two players: bit RETRO_DEVICE_ID_JOYPAD_... and sticks */
-extern volatile struct psx_input { uint32_t bits; int16_t lx, ly, rx, ry; int there; } psx_input[2];
+extern volatile struct psx_input { uint32_t bits; int16_t lx, ly, rx, ry; int there, mouse; } psx_input[2];
+/* the mouse: how far it went since the game asked last; buttons: 1 left, 2 right */
+extern volatile struct psx_mouse { int dx, dy; unsigned buttons; } psx_mouse;
 
 #define SLOTS 10
 #define THUMB_W 160

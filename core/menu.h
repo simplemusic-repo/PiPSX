@@ -15,6 +15,7 @@ enum { PADTYPE_DUALSHOCK, PADTYPE_DIGITAL, PADTYPE_COUNT };
 #define PAD_FUNCTIONS 16        /* the buttons of a PlayStation controller, FN_ */
 enum { FN_UP, FN_DOWN, FN_LEFT, FN_RIGHT, FN_CROSS, FN_CIRCLE, FN_SQUARE, FN_TRIANGLE,
        FN_L1, FN_R1, FN_L2, FN_R2, FN_L3, FN_R3, FN_SELECT, FN_START };
+#define MOUSE_SPEEDS 5
 #define PAD_MAPS 8              /* controllers whose buttons have been set by hand */
 
 typedef struct {
@@ -43,6 +44,10 @@ typedef struct {
     int sharedcard;             /* slot 1: one card for all games instead of one for each */
     int padtype[2];             /* PADTYPE_ */
     int swap;                   /* the first controller is player 2 */
+    int mouse;                  /* the PlayStation's mouse: 0 no, 1 in port 1, 2 in port 2 if nobody is there */
+    int mousespeed;             /* 0 to MOUSE_SPEEDS - 1 */
+    int keyboard;               /* plays as 1 or 2, 0: does not play */
+    int keys[PAD_FUNCTIONS];    /* its keys: scan codes, 0: none */
     char mapname[PAD_MAPS][32]; /* a controller, by its name */
     signed char map[PAD_MAPS][PAD_FUNCTIONS];   /* bit of pad.h for every function, -1: none */
 } px_options;
@@ -54,6 +59,7 @@ void options_defaults(void);
 
 /* scan codes set 1, 0x100: with E0; 1: the key belongs to the menu */
 int  menu_key(int down, unsigned scan);
+void menu_mouse(int there, int dx, int dy, int wheel, unsigned buttons);     /* core 0, often: what the mouse did; buttons: 1 left, 2 right, 4 middle */
 void menu_pads(void);                   /* core 0, often: what the controllers do */
 int  menu_is_open(void);
 int  menu_dirty(void);                  /* something to draw? */

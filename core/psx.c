@@ -301,6 +301,19 @@ input(unsigned port, unsigned device, unsigned index, unsigned id)
         uint32_t b = psx_input[port].bits;
         return id == RETRO_DEVICE_ID_JOYPAD_MASK ? (int16_t) b : b >> id & 1;
     }
+    if ((device & RETRO_DEVICE_MASK) == RETRO_DEVICE_MOUSE) {
+        if (!psx_input[port].mouse) return 0;
+        if (id == RETRO_DEVICE_ID_MOUSE_LEFT) return psx_mouse.buttons & 1;
+        if (id == RETRO_DEVICE_ID_MOUSE_RIGHT) return psx_mouse.buttons >> 1 & 1;
+        if (id != RETRO_DEVICE_ID_MOUSE_X && id != RETRO_DEVICE_ID_MOUSE_Y) return 0;
+        /* a report holds 127 at the most; what is left comes with the next ones */
+        volatile int *from = id == RETRO_DEVICE_ID_MOUSE_X ? &psx_mouse.dx : &psx_mouse.dy;
+        int v = __atomic_load_n(from, __ATOMIC_RELAXED);
+        if (v > 500 || v < -500) __atomic_store_n(from, v = v > 0 ? 500 : -500, __ATOMIC_RELAXED);
+        v = v > 127 ? 127 : v < -127 ? -127 : v;
+        __atomic_fetch_sub(from, v, __ATOMIC_RELAXED);
+        return v;
+    }
     if ((device & RETRO_DEVICE_MASK) == RETRO_DEVICE_ANALOG) {
         if (index == RETRO_DEVICE_INDEX_ANALOG_LEFT) return id ? psx_input[port].ly : psx_input[port].lx;
         if (index == RETRO_DEVICE_INDEX_ANALOG_RIGHT) return id ? psx_input[port].ry : psx_input[port].rx;
@@ -314,7 +327,7 @@ static void
 controllers(void)
 {
     for (int i = 0; i < 2; i++)
-        retro_set_controller_port_device(i, i == 1 && !psx_input[1].there ? RETRO_DEVICE_NONE
+        retro_set_controller_port_device(i, psx_input[i].mouse ? RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_MOUSE, 0) : i == 1 && !psx_input[1].there ? RETRO_DEVICE_NONE
             : options.padtype[i] == PADTYPE_DIGITAL ? RETRO_DEVICE_JOYPAD : RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1));
 }
 
@@ -551,7 +564,8 @@ psx_main(void *unused)
             pics = pictures;
             continue;
         }
-        if (psx_input[1].there != there) { there = psx_input[1].there; controllers(); }
+        int plugged = psx_input[1].there | psx_input[0].mouse << 1 | psx_input[1].mouse << 2;
+        if (plugged != there) { there = plugged; controllers(); }
         if (audio_status) {
             /* Pictures are left out only when it really is too slow. How much sound is waiting
                says nothing: it is fetched in larger pieces, and after the menu it is empty. */
