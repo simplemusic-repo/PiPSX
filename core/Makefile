@@ -3,7 +3,7 @@
 OWN	= fine fine_gte glue threads psx menu font8x16 menufont hdmi
 OBJS	= $(OWN:%=own_%.o)
 ENTRY	= psx_doing psx_main psx_speed psx_fps psx_corners psx_longest psx_pauses psx_rate px_in_use px_folder_mounts px_font \
-	  menu_key menu_is_open menu_draw menu_dirty menu_pads menu_mouse options options_load options_save options_defaults hdmi_lines hdmi_lowest \
+	  menu_key menu_is_open menu_draw menu_dirty menu_pads menu_mouse menu_say options options_load options_save options_defaults hdmi_lines hdmi_lowest \
 	  px_lines px_faces pad_set pad_set_right pad_set_name pad_there
 CPUFLAGS = -mcpu=$(CPU) $(CPUEXTRA) -mno-outline-atomics -fno-common -fno-stack-protector
 INCLUDE	= -I$(ROOT)/core/include -include px_compat.h

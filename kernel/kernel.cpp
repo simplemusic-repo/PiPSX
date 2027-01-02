@@ -11,6 +11,9 @@
 extern "C" void net_files_idle (void);
 #include "../core/pad.h"
 #include "usbinput.h"
+#include "net/update.h"
+#include <fatfs/ff.h>
+#include <fatfs/diskio.h>
 #include "../core/pipsx.h"
 #include "../core/menu.h"
 #include <circle/bcm2835.h>
@@ -302,6 +305,25 @@ extern "C" void menu_action (int nAction)
 	else CKernel::Get ()->PowerOff ();
 }
 
+void CKernel::ShowMenu (void)
+{
+	static u32 Pixels[MENU_W * MENU_H_];
+	menu_draw (Pixels);
+	m_Display.Show (Pixels, MENU_W, MENU_H_);
+}
+
+// ---------------- for net/update.c ----------------
+
+// the game stands still, the menu is open: what it wrote goes to the card first
+extern "C" int bm_upd_drives_quiet (int bFirst) { if (!bFirst) FilesSync (); return !bFirst; }
+extern "C" void bm_upd_restart (void) { CKernel::Get ()->RestartPi (); }
+extern "C" void bm_upd_say_restart (void) { menu_say (options.language ? "The update is finished. Please restart the Pi." : "Das Update ist fertig. Bitte den Pi neu starten."); }
+extern "C" void bm_upd_show (void) { if (menu_is_open () && menu_dirty ()) CKernel::Get ()->ShowMenu (); }	// in the middle of long work
+
+// sectors of the card, the same way as those of FatFs: its cache stays right
+extern "C" int bm_sd_read (u32 nSector, u32 nCount, void *p) { return disk_read (0, (BYTE *) p, nSector, nCount) == RES_OK ? 0 : -1; }
+extern "C" int bm_sd_write (u32 nSector, u32 nCount, const void *p) { return disk_write (0, (const BYTE *) p, nSector, nCount) == RES_OK ? 0 : -1; }
+
 void CKernel::MainLoop (void)
 {
 	TStorageProgress *pProgress = [] (const char *pText) { s_pThis->m_Display.Status (pText); };
@@ -343,6 +365,7 @@ void CKernel::MainLoop (void)
 		if (bBluetooth) bt_service (options.bluetooth);
 		menu_pads ();
 		if (bWLAN) bm_net_service ();
+		bm_upd_service ();
 		m_Audio.SetVolume (options.volume);
 		m_Display.SetShape (options.shape, options.border);
 		m_Display.SetFilter (options.filter);
@@ -350,9 +373,8 @@ void CKernel::MainLoop (void)
 		bool bDirty = menu_dirty ();
 		if (menu_is_open ())
 		{
-			static u32 Pixels[MENU_W * MENU_H_];
 			if (!bMenu) m_Display.SetCorner ("");
-			if (bDirty || !bMenu) { menu_draw (Pixels); m_Display.Show (Pixels, MENU_W, MENU_H_); }
+			if (bDirty || !bMenu) ShowMenu ();
 			bMenu = true;
 		}
 		else

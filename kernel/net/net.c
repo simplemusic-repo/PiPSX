@@ -229,6 +229,8 @@ int bm_net_ip(char *out)
     return 1;
 }
 
+int bm_upd_online(void) { char t[16]; return bm_net_ip(t) != 0; }       /* update.c */
+
 /* ---- settings: sys/wlan.txt ------------------------------------------- */
 
 static volatile int cfg_on = -1;

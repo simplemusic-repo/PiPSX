@@ -13,6 +13,7 @@ typedef struct {
     uint64_t size;          /* bytes (exFAT directories: their allocation)   */
     uint32_t dirent_lba;    /* where its (short / file) entry lives         */
     uint16_t dirent_off;
+    uint8_t  sfn[11];       /* FAT32: the short name as the card has it (bootfat.c) */
     uint8_t  is_dir;
     uint8_t  attr;          /* FAT attribute byte                            */
     uint8_t  contig;        /* exFAT: clusters in one run, no FAT chain      */
@@ -79,6 +80,11 @@ int bm_fat_alloc_run(bm_file_t *f, uint64_t size, uint32_t zero_bytes);
 int bm_fat_delete(const char *path);
 /* Move / rename: the object at `from` becomes `name` in directory `todir`. */
 int bm_fat_rename(const char *from, const char *todir, const char *name);
+
+/* only in bootfat.c */
+int bm_fat_list_all(const char *dir, int (*cb)(const bm_file_t *f, void *ctx), void *ctx);
+int bm_fat_mend(bm_file_t *f);
+int bm_fat_label(char *out, int max);
 
 /* Size and free space of the mounted partition, in bytes. The first call
    may take a moment (FAT32: the whole FAT is counted once). 0 = ok. */

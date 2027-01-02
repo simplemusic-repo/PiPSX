@@ -8,6 +8,7 @@
 #include <circle/multicore.h>
 #include <circle/timer.h>
 #include "files.h"
+#include "net/update.h"
 extern "C" {
 #include "../core/psx.h"
 }
@@ -209,7 +210,7 @@ void FilesThread (void *)
 			if (menu_is_open () || ++s_nTurn % 5 == 0) FilesFlushLog ();
 		}
 		// while a game starts, the card belongs to it; its memory is taken first, too
-		s_nLoading = psx_doing () == DO_START ? 1 : LoadUnit ();
+		s_nLoading = psx_doing () == DO_START || bm_upd_busy () ? 1 : LoadUnit ();	// nor during an update
 		px_go ();
 		// most of the time belongs to the others
 		px_sleep_ms (!s_nLoading ? 50 : RASPPI == 3 ? 12 : 4);		// on the Pi 3 the card also costs core 0 time

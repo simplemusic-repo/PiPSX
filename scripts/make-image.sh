@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Build the SD card image: only a small FAT32 boot partition. The Pi makes the exFAT
 # data partition PIPSX at the first start, over the whole rest of the card.
-# Beside it "Update PiPSX vX.zip": only the two kernels, for a card that is in use already.
-# For tests: TESTGAMES="file file" puts games on it, TESTINI=file the settings; then
-# the image has a data partition (DATA_MB, 1 GB) already.
+# Beside it "Update PiPSX vX.zip" for a card that is in use already: the two kernels and what else of
+# PIPSXBOOT differs from the base (the version in scripts/update-base.txt). The menu loads it from the release
+# (kernel/net/update.c), or it is copied by hand. Attach it to the release under this name: GitHub puts dots
+# for the blanks, that is fine. config.txt, hdmi.txt and cmdline.txt are the user's and never in it.
+# For tests: TESTGAMES="file file" puts games on it, TESTINI=file the settings, TESTDIR=folder
+# what else belongs on the drive PIPSX; then the image has a data partition (DATA_MB, 1 GB) already.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 NAME=${NAME:-PiPSX v$VERSION}
@@ -36,6 +39,7 @@ cp "$PX_ROOT"/image/wlan/* "$D/sys/wlan/"
 mcopy -s -i "$P" "$D" ::	# for a card whose data partition is made anew
 for g in ${TESTGAMES:-}; do cp "$g" "$D/games/"; done
 if [[ -n ${TESTINI:-} ]]; then cp "$TESTINI" "$D/sys/pipsx.ini"; fi
+if [[ -n ${TESTDIR:-} ]]; then cp -r "$TESTDIR"/. "$D/"; fi
 if [[ $DATA_MB != 0 ]]; then
 	T=$WORK/build/mkdata; mkdir -p "$T"
 	cp "$WORK"/circle4/addon/fatfs/{ff.c,ff.h,ffconf.h,ffunicode.c,diskio.h} "$T/"
@@ -47,7 +51,19 @@ fi
 if [[ -z ${NOZIP:-} ]]; then		# zip: every Windows opens it (7z is 0.2 MB smaller, but Windows 10 cannot)
 	U="$OUT/Update PiPSX v$VERSION.zip"
 	rm -f "$OUT"/Update\ PiPSX*
-	7z a -tzip -mx=9 -bd "$U" "${K[@]}" >/dev/null
+	B=${D%/data}/update; rm -rf "$B"; mkdir -p "$B/new" "$B/zip"; mcopy -s -n -i "$P" '::*' "$B/new/"
+	(cd "$B/new" && find . -type f -printf '%P\n' | LC_ALL=C sort | while read -r f; do
+		grep -qxF "$(sha256sum "$f" | cut -d' ' -f1)  $f" "$PX_ROOT/scripts/update-base.txt" && continue
+		case $f in config.txt|hdmi.txt|cmdline.txt)
+			echo "$f is new: cards that are updated keep the old one. Is that right? If not, this release needs the full image only" >&2; continue;; esac
+		mkdir -p "$B/zip/$(dirname "$f")"; cp "$f" "$B/zip/$f"
+	done)
+	# what belongs to PiPSX on the drive PIPSX
+	(cd "$B/new/data" && find sys/bt sys/wlan -type f | while read -r f; do [[ ! -f $B/zip/data/$f ]] || { mkdir -p "$B/zip/PIPSX/$(dirname "$f")"; cp "$f" "$B/zip/PIPSX/$f"; }; done)
+	[[ -f $B/zip/kernel8.img && -f $B/zip/kernel8-rpi4.img ]]
+	printf 'version=%s\r\nfrom=%s\r\n' "$VERSION" "$(sed -n 's/^# v//p' "$PX_ROOT/scripts/update-base.txt")" > "$B/zip/update.ini"
+	(cd "$B/zip" && 7z a -tzip -mx=9 -bd "$U" . >/dev/null)
+	7z l -ba "$U" | awk '{print "  " $NF}'
 	ls -l "$U"
 fi
 ls -l "$OUT/$NAME".*

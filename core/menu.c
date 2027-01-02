@@ -17,6 +17,7 @@
 #include "menu.h"
 #include "menufont.h"
 #include "pad.h"
+#include "../kernel/net/update.h"
 #include "psx.h"
 #include "../kernel/net/wlan.h"
 
@@ -285,7 +286,7 @@ background(void)
 
 /* ---------------- what is on the screen ---------------- */
 
-enum { MAIN, STATES, NETS, WRITE, ASSIGN, ASK, LIST };
+enum { MAIN, STATES, NETS, WRITE, ASSIGN, ASK, LIST, UPDATE };
 static int screen[6], depth = -1;       /* screens on top of each other, -1: closed */
 static int dirty;
 static int area, inside, at, first;     /* inside: the cursor is on the right */
@@ -300,7 +301,7 @@ enum { R_NONE, R_RESUME, R_SAVE, R_LOAD, R_DISC, R_RESET, R_STOP,
        R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_KEYS, R_KEYSET, R_MOUSE, R_MSPEED, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, R_BTPAIRED, R_BTDEV,
        R_BIOS = R_BTDEV + 6, R_HLE, R_LOGO, R_CARD, R_CDTIME, R_CLOCK,
        R_WLAN, R_NETNAME, R_NETSTATE, R_WEB, R_SHARE, R_SHAREPW,
-       R_LANGUAGE, R_PI, R_VERSION, R_DEFAULTS, R_RESTART, R_OFF };
+       R_LANGUAGE, R_PI, R_VERSION, R_UPDATE, R_BEFORE, R_DEFAULTS, R_RESTART, R_OFF };
 static int rows[32], nrows;
 static int mouse_there;
 
@@ -454,7 +455,7 @@ build(void)
     static const int pad[]   = { R_P1, R_TYPE1, R_P2, R_TYPE2, R_SWAP, R_ASSIGN, R_KEYS, R_KEYSET, R_MOUSE, R_MSPEED, R_GPIO, R_BT, R_BTSTATE, R_BTSCAN, 0 };
     static const int con[]   = { R_BIOS, R_HLE, R_LOGO, R_CARD, R_CDTIME, R_CLOCK, 0 };
     static const int net[]   = { R_WLAN, R_NETNAME, R_NETSTATE, R_WEB, R_SHARE, R_SHAREPW, 0 };
-    static const int sys[]   = { R_LANGUAGE, R_PI, R_VERSION, R_DEFAULTS, R_RESTART, R_OFF, 0 };
+    static const int sys[]   = { R_LANGUAGE, R_PI, R_VERSION, R_UPDATE, R_BEFORE, R_DEFAULTS, R_RESTART, R_OFF, 0 };
     static const int *const all[AREAS] = { game, NULL, pic, snd, pad, con, net, sys };
     int was = at < nrows ? rows[at] : 0;
 
@@ -463,6 +464,7 @@ build(void)
     for (const int *r = all[area]; *r; r++) {
         if (*r == R_DISC && psx_discs() < 2) continue;
         if (*r == R_DITHER && options.colors) continue;         /* there is nothing to hide then */
+        if (*r == R_BEFORE && !bm_upd_previous()[0]) continue;
         if (*r == R_KEYSET && !options.keyboard) continue;
         if ((*r == R_MOUSE && !mouse_there) || (*r == R_MSPEED && (!mouse_there || !options.mouse))) continue;
         if ((*r == R_BTSTATE || *r == R_BTSCAN) && !options.bluetooth) continue;
@@ -577,6 +579,8 @@ label(int r)
         case R_LANGUAGE: return T("Sprache", "Language");
         case R_PI:       return "Raspberry Pi";
         case R_VERSION:  return "PiPSX";
+        case R_UPDATE:   return T("Update suchen", "Look for an update");
+        case R_BEFORE:   return T("  Vorige Version", "  version before");
         case R_DEFAULTS: return T("Auf Standard zurücksetzen", "Reset to defaults");
         case R_RESTART:  return T("Pi neu starten", "Restart the Pi");
         case R_OFF:      return T("Ausschalten", "Switch off");
@@ -691,6 +695,12 @@ value(int r, int *change)
         case R_LANGUAGE: CH options.language ? "English" : "Deutsch";
         case R_PI:       menu_info(b, sizeof b); return b;
         case R_VERSION:  return "v" PX_VERSION;
+        case R_UPDATE: {
+            int st = bm_upd_state();
+            if (st == BM_UPD_NEW || st == BM_UPD_FULL) { snprintf(b, sizeof b, T("v%s ist da", "v%s is there"), bm_upd_version()); return b; }
+            return st == BM_UPD_NONE ? T("neueste Version", "newest version") : bm_wlan_cfg_on() ? "" : T("braucht WLAN", "needs WLAN");
+        }
+        case R_BEFORE:   snprintf(b, sizeof b, "v%s", bm_upd_previous()); return b;
         default:         return "";
     }
 #undef CH
@@ -715,6 +725,9 @@ ask(int what)
     ask_yes = 0;
     push(ASK);
 }
+
+static int upd_top;                     /* the update: first row of its text that is shown */
+#define UPD_ROWS 18
 
 static void
 start_assign(int s)
@@ -843,7 +856,7 @@ act(int r)
         case R_RESUME:   close_menu(); return;
         case R_SAVE:     states(1); return;
         case R_LOAD:     states(0); return;
-        case R_RESET: case R_STOP: case R_DEFAULTS: case R_OFF: case R_RESTART: case R_BTPAIRED: ask(r); return;
+        case R_RESET: case R_STOP: case R_DEFAULTS: case R_OFF: case R_RESTART: case R_BTPAIRED: case R_BEFORE: ask(r); return;
         case R_TONE:     menu_action(ACT_TONE); return;
         case R_BTSCAN:   if (bt_ready()) bt_scan(); return;
         case R_ASSIGN: {
@@ -858,6 +871,11 @@ act(int r)
             else bm_wlan_request_scan();
             slot = 0;
             push(NETS);
+            return;
+        case R_UPDATE:
+            upd_top = 0;
+            if (bm_upd_state() != BM_UPD_NEW && bm_upd_state() != BM_UPD_FULL) bm_upd_ask_check();
+            push(UPDATE);
             return;
         case R_SHAREPW:  write_text(R_SHAREPW, T("Kennwort der Freigabe", "Password of the share"), bm_net_smb_password()); return;
     }
@@ -874,6 +892,7 @@ answered(void)
         case R_STOP:     psx_do(DO_STOP, 0, NULL); break;
         case R_DEFAULTS: options_defaults(); options_save(); build(); break;
         case R_BTPAIRED: bt_forget(); build(); break;
+        case R_BEFORE:   options_save(); bm_upd_ask_back(); push(UPDATE); break;
         case R_OFF:      options_save(); menu_action(ACT_POWER_OFF); break;
         case R_RESTART:  options_save(); menu_action(ACT_RESTART_PI); break;
     }
@@ -907,6 +926,10 @@ static void
 press(int k)
 {
     dirty = 1;
+    if (bm_upd_busy()) {                        /* nothing else may happen then */
+        if (bm_upd_state() == BM_UPD_DONE && k == K_CROSS) bm_upd_ask_restart();
+        return;
+    }
     if (psx_doing()) return;
     if (message[0] && k == K_CIRCLE) { message[0] = 0; return; }
     message[0] = 0;
@@ -962,6 +985,20 @@ press(int k)
             else if (k == K_TRIANGLE) key_set = (key_set + 1) % 3;
             else if (k == K_CIRCLE) depth--;
             else if (k == K_START) text_done();
+            return;
+        }
+        case UPDATE: {
+            int st = bm_upd_state();
+            if (k == K_UP) upd_top--;
+            else if (k == K_DOWN) upd_top++;
+            else if (k == K_L2) upd_top -= UPD_ROWS - 1;
+            else if (k == K_R2) upd_top += UPD_ROWS - 1;
+            else if (k == K_CIRCLE || k == K_LEFT) { depth--; build(); }
+            else if (k == K_CROSS) {
+                if (st == BM_UPD_NEW) { options_save(); bm_upd_ask_start(); }
+                else if (st == BM_UPD_FAILED) bm_upd_ask_check();
+                else if (st != BM_UPD_CHECK) { depth--; build(); }
+            }
             return;
         }
         case ASSIGN: return;                    /* see menu_pads() */
@@ -1253,7 +1290,7 @@ menu_pads(void)
 
 /* ---- the mouse: a pointer in the menu, in a game the PlayStation's own mouse ---- */
 
-enum { Z_AREA, Z_ROW, Z_STATE, Z_NET, Z_KEY, Z_ANSWER, Z_ITEM, Z_ERASE, Z_DONE };
+enum { Z_AREA, Z_ROW, Z_STATE, Z_NET, Z_KEY, Z_ANSWER, Z_ITEM, Z_ERASE, Z_DONE, Z_PRESS };
 static struct { short x, y, w, h; int what, i; } zones[96];     /* what can be clicked, as it was drawn last */
 static int      nzones, mouse_x = W / 2, mouse_y = H / 2;
 static uint64_t mouse_seen;             /* the pointer goes when it rests */
@@ -1295,6 +1332,7 @@ point_at(int z, int click)
         case Z_ITEM:   list_at = i; break;
         case Z_ERASE:  if (click) press(K_SQUARE); return;
         case Z_DONE:   if (click) press(K_START); return;
+        case Z_PRESS:  if (click) press(i); return;
     }
     if (was_at != at || was_in != inside || was_list != list_at || was_slot != slot || was_yes != ask_yes || was_key != key_y * 10 + key_x) dirty = 1;
     if (click) press(K_CROSS);
@@ -1563,9 +1601,11 @@ draw_ask(void)
     static const struct { int what; const char *de, *en; } q[] = {
         { R_RESET, "Das Spiel neu starten?", "Reset the game?" }, { R_STOP, "Das Spiel beenden?", "End the game?" },
         { R_DEFAULTS, "Alle Einstellungen auf Standard?", "All settings back to defaults?" }, { R_OFF, "Den Pi ausschalten?", "Switch the Pi off?" },
-        { R_RESTART, "Den Pi neu starten?", "Restart the Pi?" }, { R_BTPAIRED, "Alle gekoppelten Controller vergessen?", "Forget all paired controllers?" } };
+        { R_RESTART, "Den Pi neu starten?", "Restart the Pi?" }, { R_BTPAIRED, "Alle gekoppelten Controller vergessen?", "Forget all paired controllers?" },
+        { R_BEFORE, "Zurück zur vorigen Version?", "Back to the version before?" } };
     window(560, 220);
     for (unsigned i = 0; i < sizeof q / sizeof *q; i++) if (q[i].what == ask_for) middle(1, W / 2, 286, T(q[i].de, q[i].en), TEXT);
+    if (ask_for == R_BEFORE) middle(0, W / 2, 322, T("Spiele und Spielstände bleiben. Danach startet der Pi neu.", "Games and saved states stay. The Pi restarts after it."), DIM);
     if (ask_for == R_STOP || ask_for == R_RESET) middle(0, W / 2, 322, T("Was nicht gesichert ist, geht verloren.", "What is not saved is lost."), DIM);
     for (int i = 0; i < 2; i++) {
         int x = W / 2 - 190 + i * 200, on = i == ask_yes;
@@ -1602,6 +1642,115 @@ draw_list(void)
     hints(T(SYM_CROSS " Übernehmen   " SYM_CIRCLE " oder " SYM_LEFT " Zurück", SYM_CROSS " Take this   " SYM_CIRCLE " or " SYM_LEFT " Back"));
 }
 
+/* a text of the update, broken at the blanks: its rows from "from" on, n of them, are drawn at y. Returns how many it has */
+#define UPD_H 26
+static int
+upd_rows(const char *l, int w, int x, int y, int from, int n)
+{
+    char     b[300];
+    int      row = 0, in = *l == '-' ? 22 : 0;
+    uint32_t c = *l == 'V' ? PICK : *l == 'H' ? BLUE : TEXT;
+    for (l++; *l; row++) {
+        int k = 0, good = 0;
+        while (l[k] && k < (int) sizeof b - 1) {
+            b[k] = l[k]; b[k + 1] = 0;
+            if (k && width(0, b) > w - in) break;
+            k++;
+            if (!l[k] || l[k] == ' ') good = k;
+        }
+        if (!good) good = k ? k : 1;
+        if (row >= from && row < from + n) {
+            snprintf(b, sizeof b, "%.*s", good, l);
+            if (in && !row) box(x + 6, y + (row - from) * UPD_H + 8, 7, 7, 3, PICK, 256);
+            print(0, x + in, y + (row - from) * UPD_H, b, c, 0);
+        }
+        l += good;
+        while (*l == ' ') l++;
+    }
+    return row;
+}
+
+static void
+button(int x, int y, int w, const char *s, int k)
+{
+    box(x, y, w, 46, 12, PICK, 256);
+    middle(1, x + w / 2, y + 7, s, DARK);
+    zone(x, y, w, 46, Z_PRESS, k);
+}
+
+static void
+draw_update(void)
+{
+    static const char *const ede[] = { "", "Keine Verbindung. Bitte im Bereich Netzwerk das WLAN einschalten.", "Keine Verbindung zu GitHub.", "Keine sichere Verbindung zu GitHub.", "GitHub antwortet nicht wie erwartet.",
+        "Zu wenig Speicher.", "Die Karte lässt sich nicht lesen oder schreiben.", "Die Uhrzeit aus dem Internet fehlt noch.", "Das Paket ist beschädigt.",
+        "Auf der Karte ist zu wenig Platz.", "Der Wechsel wurde nicht fertig. Bitte den Pi neu starten." };
+    static const char *const een[] = { "", "No connection. Please switch WLAN on in the area Network.", "No connection to GitHub.", "No safe connection to GitHub.", "GitHub does not answer as expected.",
+        "Not enough memory.", "The card can not be read or written.", "The time from the internet is still missing.", "The package is damaged.",
+        "Not enough room on the card.", "The change was not finished. Please restart the Pi." };
+    int         st = bm_upd_state(), x = 50, w = W - 100;
+    const char *l;
+    char        b[200];
+
+    print(2, 30, 18, T("Update", "Update"), PICK, 0);
+    box(24, 92, W - 48, H - 154, 16, PANEL, 220);
+    if (st == BM_UPD_NEW || st == BM_UPD_FULL) {
+        int all = 0, done = 0, y = 158;
+        snprintf(b, sizeof b, T("v%s ist da. Neu seit v%s:", "v%s is there. New since v%s:"), bm_upd_version(), PX_VERSION);
+        print(1, x, 106, b, TEXT, w);
+        for (int i = 0; (l = bm_upd_line(i)); i++) all += upd_rows(l, w - 10, 0, 0, 0, 0);
+        if (upd_top > all - UPD_ROWS) upd_top = all - UPD_ROWS;
+        if (upd_top < 0) upd_top = 0;
+        for (int i = 0; (l = bm_upd_line(i)); i++) {
+            int from = upd_top > done ? upd_top - done : 0, row = done > upd_top ? done - upd_top : 0;
+            if (row >= UPD_ROWS) break;
+            done += upd_rows(l, w - 10, x, y + row * UPD_H, from, UPD_ROWS - row);
+        }
+        if (all > UPD_ROWS) {
+            int t = UPD_ROWS * UPD_H, k = t * UPD_ROWS / all < 24 ? 24 : t * UPD_ROWS / all;
+            box(W - 42, y, 5, t, 2, ROW, 256);
+            box(W - 42, y + (t - k) * upd_top / (all - UPD_ROWS), 5, k, 2, PICK, 256);
+        }
+        if (st == BM_UPD_FULL) print(0, x, H - 88, T("Diese Version braucht das volle Image: bitte neu auf die Karte schreiben.", "This version needs the full image: please write it to the card."), RED, w);
+        else {
+            print(0, x, H - 88, bm_upd_settings_lost() ? T("Achtung: Die Einstellungen passen danach nicht mehr.", "Attention: the settings do not fit any more after it.")
+                : T("Spiele, Spielstände und Einstellungen bleiben.", "Games, saved states and settings stay."), bm_upd_settings_lost() ? RED : DIM, w - 260);
+            if (mouse_there) button(W - 290, H - 116, 220, T("Installieren", "Install"), K_CROSS);
+        }
+        hints(st == BM_UPD_FULL ? T(SYM_UP SYM_DOWN " Lesen   " SYM_CIRCLE " Zurück", SYM_UP SYM_DOWN " Read   " SYM_CIRCLE " Back")
+                                : T(SYM_CROSS " Installieren   " SYM_UP SYM_DOWN " Lesen   " SYM_CIRCLE " Zurück", SYM_CROSS " Install   " SYM_UP SYM_DOWN " Read   " SYM_CIRCLE " Back"));
+        return;
+    }
+    if (st == BM_UPD_NONE) {
+        snprintf(b, sizeof b, T("v%s ist die neueste Version.", "v%s is the newest version."), PX_VERSION);
+        middle(1, W / 2, 300, b, TEXT);
+        hints(T(SYM_CIRCLE " Zurück", SYM_CIRCLE " Back"));
+    } else if (st == BM_UPD_FAILED) {
+        int e = bm_upd_error();
+        middle(1, W / 2, 260, T(ede, een)[e > 0 && e < (int) (sizeof ede / sizeof *ede) ? e : 0], RED);
+        if (e != BM_UPDE_HALF) middle(0, W / 2, 312, T("Auf der Karte ist alles wie vorher.", "Everything on the card is as it was."), DIM);
+        if (e == BM_UPDE_WLAN) middle(0, W / 2, 340, T("Ohne WLAN: \"Update PiPSX v....zip\" so, wie es ist, auf das Laufwerk PIPSX kopieren.", "Without WLAN: copy \"Update PiPSX v....zip\", as it is, to the drive PIPSX."), DIM);
+        if (mouse_there) button(W / 2 - 110, 400, 220, T("Nochmal", "Try again"), K_CROSS);
+        hints(T(SYM_CROSS " Nochmal   " SYM_CIRCLE " Zurück", SYM_CROSS " Try again   " SYM_CIRCLE " Back"));
+    } else if (st == BM_UPD_DONE) {
+        snprintf(b, sizeof b, T("v%s ist installiert.", "v%s is installed."), bm_upd_version());
+        middle(1, W / 2, 270, b, GREEN);
+        middle(0, W / 2, 322, T("Jetzt den Pi neu starten.", "Now restart the Pi."), TEXT);
+        if (mouse_there) button(W / 2 - 110, 400, 220, T("Neu starten", "Restart"), K_CROSS);
+        hints(T(SYM_CROSS " Neu starten", SYM_CROSS " Restart"));
+    } else if (bm_upd_busy()) {
+        int n = st == BM_UPD_QUIET ? 0 : bm_upd_percent(), t = 560;
+        snprintf(b, sizeof b, st == BM_UPD_LOAD ? T("v%s wird heruntergeladen", "v%s: downloading") : T("v%s wird installiert", "v%s: installing"), bm_upd_version());
+        middle(1, W / 2, 250, b, TEXT);
+        box((W - t) / 2, 320, t, 18, 9, ROW, 256);
+        if (n > 2) box((W - t) / 2, 320, t * n / 100, 18, 9, PICK, 256);
+        snprintf(b, sizeof b, "%d %%", n);
+        middle(0, W / 2, 352, b, DIM);
+        middle(0, W / 2, 420, T("Bitte den Pi nicht ausschalten.", "Please do not switch the Pi off."), RED);
+    } else middle(1, W / 2, 300, T("Frage bei GitHub nach ...", "Asking GitHub ..."), DIM);
+}
+
+void menu_say(const char *text) { say(text); }
+
 void
 menu_draw(uint32_t *pixels)
 {
@@ -1614,6 +1763,7 @@ menu_draw(uint32_t *pixels)
     else if (s == STATES) draw_states();
     else if (s == NETS) draw_nets();
     else if (s == WRITE) draw_write();
+    else if (s == UPDATE) draw_update();
     else if (s == ASSIGN) draw_assign();
     else { build(); draw_main(); }
     if (psx_doing()) {
@@ -1634,6 +1784,9 @@ menu_dirty(void)
 {
     static int was;
     int d = psx_doing();
+    static int upd_was;
+    int upd = top() == UPDATE ? bm_upd_state() * 1000 + bm_upd_percent() : 0;
+    if (upd != upd_was) { upd_was = upd; dirty = 1; }
     if (was && !d) {
         dirty = 1;
         if (was == DO_START) {

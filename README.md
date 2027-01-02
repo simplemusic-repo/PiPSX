@@ -4,7 +4,7 @@
 <p align="center"><i>All four processor cores, no Linux underneath</i></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-v0.14-2b6cb0" alt="Version">
+<img src="https://img.shields.io/badge/version-v0.15-2b6cb0" alt="Version">
 <img src="https://img.shields.io/badge/Raspberry%20Pi-3%20%2F%20Zero%202%20W%20%2F%204%20%2F%20400-c51a4a" alt="Raspberry Pi 3 / Zero 2 W / 4 / 400">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL%203-3c873a" alt="GPL 3"></a>
 </p>
@@ -13,21 +13,25 @@ The Pi starts straight into the list of games, without an operating system under
 from [PCSX-ReARMed](https://github.com/libretro/pcsx_rearmed), the access to the Pi's hardware from
 [Circle](https://github.com/rsta2/circle).
 
-> Early stage of development (v0.14). For trying out: runs on a Pi 400, but only few games
+> Early stage of development (v0.15). For trying out: runs on a Pi 400, but only few games
 > have been tried so far. It starts on a Pi 3 as well; the Zero 2 W has not been tried yet.
 
 <p align="center"><img src="docs/screens/menu.png" width="32%" alt="The games"> <img src="docs/screens/picture.png" width="32%" alt="The settings of the picture"> <img src="docs/screens/game.png" width="32%" alt="The menu during a game"></p>
 
 ## Quick start
 
-1. Download `PiPSX v0.14.zip`, unpack it and write the image to an SD card, for example with the Raspberry Pi Imager.
+1. Download `PiPSX v0.15.zip`, unpack it and write the image to an SD card, for example with the Raspberry Pi Imager.
    Everything on the card is erased
 2. Put the card into the Pi, connect a monitor to HDMI 0 and a controller, switch on. **At the first start**
    PiPSX makes its data partition **PIPSX** over the whole rest of the card, with all folders. This takes a few seconds
 3. Copy your games to the folder `games`: over the network (see below), or switch off and put the card into the computer
 
-**To update** a card that is in use already, unpack `Update PiPSX v0.14.zip` and replace the two files `kernel8-rpi4.img`
-(Pi 4, 400) and `kernel8.img` (Pi 3, Zero 2 W) on the drive PIPSXBOOT with those from it. Games, saves and settings stay.
+**To update** (from v0.15 on): switch WLAN on, then *System, Look for an update*. PiPSX asks GitHub, shows what is new and
+installs it. It asks only then, never by itself. Games, saves and settings stay, and *Version before* goes back.
+Without WLAN, copy `Update PiPSX v….zip`, as it is, to the drive PIPSX and choose the same.
+From an older version, or by hand: unpack `Update PiPSX v0.15.zip` on a computer and copy what is in it to the drive PIPSXBOOT.
+
+If the power goes off during an update, the Pi still starts, and that start finishes it.
 
 Games and BIOS are **not included**. Use the discs and the console you own.
 Formats: `.cue` + `.bin`, `.chd`, `.pbp`, `.iso`, `.img`, `.ccd`, `.mds`, `.m3u` for several discs, `.exe`.
@@ -69,6 +73,7 @@ cross chooses (a small arrow: it opens a list), circle or left goes back, L1 / R
 - controllers of many makers over USB and Bluetooth, keyboard, mouse, joysticks at the GPIO ([see below](#controllers-keyboard-mouse))
 - sound over HDMI, the jack or USB (Pi 4 / 400)
 - WLAN: the folders of the card as a network drive and in the browser
+- update from the menu
 - the game is read into the memory of the Pi while you play: after that the SD card no longer interrupts it
 - *Console, Processor of the console*: faster than the original, for games that were slow on the console itself
 
@@ -131,7 +136,7 @@ On Linux (x86-64) with `git curl make python3 mtools parted gcc 7z`:
 ```
 scripts/setup.sh          # toolchain, Circle, PCSX-ReARMed, firmware
 scripts/build-kernel.sh
-scripts/make-image.sh     # work/out: PiPSX v0.14.zip and Update PiPSX v0.14.zip
+scripts/make-image.sh     # work/out: PiPSX v0.15.zip and Update PiPSX v0.15.zip
 ```
 
 ## Licences and thanks
@@ -139,7 +144,8 @@ scripts/make-image.sh     # work/out: PiPSX v0.14.zip and Update PiPSX v0.14.zip
 PiPSX is under the [GPL 3](LICENSE). It contains or builds on
 [PCSX-ReARMed](https://github.com/libretro/pcsx_rearmed) (GPL 2 or later) by notaz and many others, with the NEON
 renderer by Exophase and the dynamic recompiler by Ari64; [Circle](https://github.com/rsta2/circle) (GPL 3) by
-Rene Stange; [FatFs](http://elm-chan.org/fsw/ff/) by ChaN; the font [Inter](https://rsms.me/inter/) (OFL).
+Rene Stange; [FatFs](http://elm-chan.org/fsw/ff/) by ChaN; the font [Inter](https://rsms.me/inter/) (OFL);
+[Mbed TLS](https://github.com/Mbed-TLS/mbedtls) and [miniz](https://github.com/richgel999/miniz) for the update.
 The controllers come from [Pi4000](https://github.com/simplemusic-repo/Pi4000); thanks to **hrwath**, **mcgurk** and **katrav2**
 for what they found out there about Bluetooth, joysticks at the GPIO and DragonRise controllers.
 The firmware of the Raspberry Pi and of its Bluetooth and WLAN chip have licences of their own, in the image.

@@ -28,6 +28,7 @@ public:
 
 	boolean Initialize (void);
 	void MainLoop (void);			// core 0
+	void ShowMenu (void);
 	void Run (unsigned nCore) override;	// cores 1..3
 
 	void Message (const char *pTitle, const char *pText);

@@ -15,7 +15,8 @@ sys      settings, log.txt, firmware for Bluetooth and WLAN
 Over the network (menu > Network > WLAN): \\PIPSX\pipsx, any user name,
 password pipsx, or http://pipsx.local in the browser.
 
-To update, replace kernel8-rpi4.img and kernel8.img on the drive PIPSXBOOT.
+To update: menu, System, Look for an update (WLAN on). By hand: copy what is in
+"Update PiPSX v....zip" to the drive PIPSXBOOT.
 
 Menu: PS/Home button, or hold Select + Start, or F12 on the keyboard.
 Games and BIOS are not included.

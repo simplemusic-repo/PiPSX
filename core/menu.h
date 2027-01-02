@@ -62,6 +62,7 @@ int  menu_key(int down, unsigned scan);
 void menu_mouse(int there, int dx, int dy, int wheel, unsigned buttons);     /* core 0, often: what the mouse did; buttons: 1 left, 2 right, 4 middle */
 void menu_pads(void);                   /* core 0, often: what the controllers do */
 int  menu_is_open(void);
+void menu_say(const char *text);        /* a message, at the bottom of the menu */
 int  menu_dirty(void);                  /* something to draw? */
 void menu_draw(uint32_t *pixels);       /* menu_w x menu_h, 0xRRGGBB */
 #define MENU_W 960
